@@ -37,18 +37,24 @@ function toast(msg,keep){var t=$("toast");t.textContent=msg;t.hidden=!msg;clearT
 function render(){
   var k=curKey(),recs=monthRecords(k);
   $("monthName").textContent=label(k);
-  var total=0,priced=0;recs.forEach(function(r){if(typeof r.amount==="number"){total+=r.amount;priced++}});
-  $("sumCount").textContent=recs.length?recs.length+" fatura":"";
+  var total=0,priced=0,by={};
+  recs.forEach(function(r){var c=by[r.cat]||(by[r.cat]={n:0,sum:0,priced:0});c.n++;
+    if(typeof r.amount==="number"){total+=r.amount;priced++;c.sum+=r.amount;c.priced++}});
+  $("slip").hidden=!recs.length;
+  $("sumCount").textContent=recs.length+" fatura";
   $("sumTotal").textContent=priced?money(total):"";
+  $("lines").innerHTML=db.settings.cats.concat(Object.keys(by).filter(function(c){return db.settings.cats.indexOf(c)===-1})).filter(function(c){return by[c]}).map(function(c){
+    return '<li><span class="nm"><span class="dot" style="background:'+esc(color(c))+'"></span><span>'+esc(c)+'</span></span>'
+      +(by[c].n>1?'<span class="ct">×'+by[c].n+'</span>':'')+'<span class="lead"></span><span class="am">'+(by[c].priced?esc(money(by[c].sum)):'<span class="muted">—</span>')+'</span></li>'}).join("");
   var ex=db.settings.exported[k];
   $("sent").hidden=!ex;
-  if(ex)$("sent").textContent="✓ "+new Date(ex).toLocaleDateString("tr-TR",{day:"numeric",month:"long"})+" tarihinde gönderildi";
+  if(ex)$("sent").textContent=new Date(ex).toLocaleDateString("tr-TR",{day:"numeric",month:"long"})+" · gönderildi";
   $("demo").hidden=!DEMO;
   $("grid").innerHTML=recs.map(function(r){
     return '<button class="card" type="button" data-id="'+esc(r.id)+'"><div class="ph"><img alt="" loading="lazy" src="'+esc(img("thumb",r.file))+'"></div><div class="meta">'
       +'<div class="cat"><span class="dot" style="background:'+esc(color(r.cat))+'"></span><span>'+esc(r.cat)+'</span></div>'
-      +'<div class="amt">'+(typeof r.amount==="number"?esc(money(r.amount)):'<span class="muted">Tutar yok</span>')+'</div>'
-      +(r.note?'<div class="note">'+esc(r.note)+'</div>':'')+'</div></button>'}).join("");
+      +'<div class="sub"><span class="amt">'+(typeof r.amount==="number"?esc(money(r.amount)):'<span class="muted">Tutar yok</span>')+'</span>'
+      +(r.note?'<span class="note">'+esc(r.note)+'</span>':'')+'</div></div></button>'}).join("");
   $("grid").hidden=!recs.length;
   $("empty").hidden=!!recs.length;
   $("emptyTitle").textContent=db.records.length?label(k)+" için fatura yok":"İlk faturanı ekle";

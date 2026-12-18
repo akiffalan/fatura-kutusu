@@ -2,8 +2,13 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Kutudan çıkan fiş -->
     <path android:fillColor="#FFFFFF"
-        android:pathData="M38,30h32a3,3 0,0 1,3 3v44l-6,-4 -6,4 -6,-4 -6,4 -6,-4 -6,4V33a3,3 0,0 1,3 -3z" />
+        android:pathData="M38,34l4,-4 4,4 4,-4 4,4 4,-4 4,4 4,-4 4,4v34H38z" />
     <path android:fillColor="#3D4EEB"
-        android:pathData="M43,40h22v4H43zM43,49h22v4H43zM43,58h13v4H43z" />
+        android:pathData="M44,42h20v3.5H44zM44,50h20v3.5H44z" />
+    <path android:fillColor="#C9CEFF"
+        android:pathData="M30,58h48v16a6,6 0,0 1,-6 6H36a6,6 0,0 1,-6 -6z" />
+    <path android:fillColor="#3D4EEB"
+        android:pathData="M48.2,66h11.6a2.2,2.2 0,0 1,0 4.5H48.2a2.2,2.2 0,0 1,0 -4.5z" />
 </vector>

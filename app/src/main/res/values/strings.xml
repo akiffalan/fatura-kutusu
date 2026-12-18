@@ -3,7 +3,7 @@
     <string name="app_name">Fatura kutusu</string>
     <color name="ic_bg">#3D4EEB</color>
     <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor">#F4F5F8</item>
+        <item name="android:statusBarColor">#EEF0F4</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:navigationBarColor">#FFFFFF</item>
         <item name="android:windowBackground">@android:color/white</item>
