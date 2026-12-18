@@ -13,6 +13,7 @@
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1513;--surface:#18201d;--ink:#e6eeea;--muted:#94a39c;--line:#27332f;--accent:#4cc2a4;--on-accent:#06201a;--ok:#6fd49c;--warn:#eda265;--warn-bg:#3a2616;--ok-bg:#173326}}
 :root[data-theme="dark"]{color-scheme:dark;--bg:#0f1513;--surface:#18201d;--ink:#e6eeea;--muted:#94a39c;--line:#27332f;--accent:#4cc2a4;--on-accent:#06201a;--ok:#6fd49c;--warn:#eda265;--warn-bg:#3a2616;--ok-bg:#173326}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.45 var(--body)}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
@@ -116,19 +117,64 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 </style>
 <dialog id="setupDlg">
   <form class="dlg" id="setupForm">
-    <h2>Hangi faturaları toplayayım?</h2>
-    <p class="muted small" style="margin:0">Takip etmek istediklerini seç. Listede olmayanı kendin ekleyebilirsin; sonradan Ayarlar'dan değiştirebilirsin.</p>
-    <div class="chips" id="setupChips"></div>
-    <div class="row">
-      <input id="setupNew" type="text" placeholder="Başka tür (örn. Aidat)" aria-label="Yeni fatura türü">
-      <button class="btn" type="button" id="setupAdd">Ekle</button>
+    <div id="step1">
+      <div class="dlg" style="padding:0">
+        <h2>Hangi mail hesaplarına bakayım?</h2>
+        <p class="muted small" style="margin:0">Faturaların geldiği adresleri ekle. Gmail, Outlook, iCloud, Yahoo ve diğerleri olur.</p>
+        <div id="pendList" style="display:flex;flex-direction:column;gap:8px"></div>
+        <button class="btn" type="button" id="pendAdd">Mail adresi ekle</button>
+        <div class="end"><button class="btn primary" type="button" id="toStep2">Devam</button></div>
+      </div>
     </div>
+    <div id="step2" hidden>
+      <div class="dlg" style="padding:0">
+        <h2>Hangi faturaları toplayayım?</h2>
+        <p class="muted small" style="margin:0">Takip etmek istediklerini seç. Listede olmayanı kendin ekleyebilirsin; sonradan Ayarlar'dan değiştirebilirsin.</p>
+        <div class="chips" id="setupChips"></div>
+        <div class="row">
+          <input id="setupNew" type="text" placeholder="Başka tür (örn. Aidat)" aria-label="Yeni fatura türü">
+          <button class="btn" type="button" id="setupAdd">Ekle</button>
+        </div>
+        <div class="end"><button class="btn" type="button" id="backStep1">Geri</button><button class="btn primary" type="button" id="toStep3">Devam</button></div>
+      </div>
+    </div>
+    <div id="step3" hidden>
+      <div class="dlg" style="padding:0">
+        <h2>İzin ver, taramaya başlayayım</h2>
+        <p class="small" style="margin:0">Her hesap için sağlayıcının kendi izin ekranı açılır. Mailler yalnızca bu telefonda okunur; uygulama mail sağlayıcın dışında hiçbir yere veri göndermez. Günde bir kez kendiliğinden kontrol eder.</p>
+        <div class="field">
+          <label for="setupOnly">Yalnızca şu gönderenleri oku (isteğe bağlı)</label>
+          <input id="setupOnly" type="text" placeholder="örn. baskentdogalgaz, enerjisa" autocomplete="off">
+          <span class="muted small">Boş bırakırsan fatura içeren bütün mailler aranır. Virgülle ayır.</span>
+        </div>
+        <div class="field">
+          <label for="setupAcc">Muhasebecinin mail adresi (isteğe bağlı)</label>
+          <input id="setupAcc" type="email" placeholder="ornek@muhasebe.com" autocomplete="off">
+        </div>
+        <div class="end"><button class="btn" type="button" id="backStep2">Geri</button><button class="btn primary" type="submit">İzin ver ve tara</button></div>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="accDlg">
+  <form class="dlg" id="accForm">
+    <h2>Mail adresi ekle</h2>
     <div class="field">
-      <label for="setupAcc">Muhasebecinin mail adresi</label>
-      <input id="setupAcc" type="email" placeholder="ornek@muhasebe.com" autocomplete="off">
-      <span class="muted small">Şimdi boş bırakabilirsin.</span>
+      <label for="accEmail">Mail adresi</label>
+      <input id="accEmail" type="email" required placeholder="ad@ornek.com" autocomplete="off">
+      <span class="muted small" id="accHint">Adresi yazınca nasıl bağlanacağını söylerim.</span>
     </div>
-    <div class="end"><button class="btn primary" type="submit">Başla</button></div>
+    <div class="field" id="accPwBox" hidden>
+      <label for="accPw">Uygulama şifresi</label>
+      <input id="accPw" type="password" autocomplete="off">
+      <span class="muted small">Mail hesabının güvenlik ayarlarından üretilir; normal şifren değildir. Telefonda şifreli saklanır.</span>
+    </div>
+    <div id="accSrvBox" hidden style="display:none;flex-direction:column;gap:10px">
+      <div class="field"><label for="accImap">Gelen sunucu (IMAP)</label><input id="accImap" type="text" placeholder="imap.ornek.com" autocomplete="off"></div>
+      <div class="field"><label for="accSmtp">Giden sunucu (SMTP)</label><input id="accSmtp" type="text" placeholder="smtp.ornek.com" autocomplete="off"></div>
+    </div>
+    <div class="end"><button class="btn" type="button" id="accCancel">Vazgeç</button><button class="btn primary" type="submit">Ekle</button></div>
   </form>
 </dialog>
 
@@ -151,12 +197,17 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
     <div>
       <h3 style="font-size:16px;margin-bottom:6px">Mail hesapları</h3>
       <div id="accList" style="display:flex;flex-direction:column;gap:8px"></div>
-      <button class="btn" type="button" id="accAdd" style="margin-top:10px">Outlook hesabı ekle</button>
+      <button class="btn" type="button" id="accAdd" style="margin-top:10px">Mail adresi ekle</button>
     </div>
     <div class="field">
-      <label for="setCid">Microsoft uygulama kimliği (Client ID)</label>
+      <label for="setOnly">Yalnızca şu gönderenleri oku</label>
+      <input id="setOnly" type="text" placeholder="örn. baskentdogalgaz, enerjisa" autocomplete="off">
+      <span class="muted small">Boş bırakırsan fatura içeren bütün mailler aranır. Virgülle ayır.</span>
+    </div>
+    <div class="field" id="cidBox">
+      <label for="setCid">Geliştirici ayarı: Microsoft Client ID</label>
       <input id="setCid" type="text" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false">
-      <span class="muted small">Microsoft'ta açtığın uygulama kaydının kimliği. Hesap eklemeden önce girilmeli.</span>
+      <span class="muted small">Outlook ve Hotmail hesapları için gerekir. Uygulama yayımlanırken içine gömülür.</span>
     </div>
     <div class="end">
       <button class="btn" type="button" id="setCancel">Vazgeç</button>
