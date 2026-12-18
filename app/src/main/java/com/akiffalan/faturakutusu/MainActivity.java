@@ -55,6 +55,20 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = Ms.p(this);
+        String crash = prefs.getString("crash", "");
+        if (!crash.isEmpty()) {
+            // Önceki açılış hatayla kapandı: hatayı göster, normal açılışı bir sonraki sefere bırak.
+            prefs.edit().remove("crash").apply();
+            android.widget.TextView tv = new android.widget.TextView(this);
+            tv.setText("Uygulama son açılışta hata verdi. Bu ekranın görüntüsünü gönderin, sonra uygulamayı kapatıp yeniden açın.\n\n" + crash);
+            tv.setTextSize(11);
+            tv.setTextIsSelectable(true);
+            tv.setPadding(32, 96, 32, 32);
+            android.widget.ScrollView sv = new android.widget.ScrollView(this);
+            sv.addView(tv);
+            setContentView(sv);
+            return;
+        }
         try { DailyJob.schedule(this); } catch (Exception e) { prefs.edit().putString("crash", "Günlük kontrol kurulamadı: " + e).apply(); }
         web = new WebView(this);
         setContentView(web);
@@ -92,6 +106,7 @@ public class MainActivity extends Activity {
     /* ---------- Microsoft girişi (OAuth 2.0 + PKCE, tarayıcıda) ---------- */
 
     void handleIntent(Intent intent) {
+        if (web == null) return;
         final Uri d = intent == null ? null : intent.getData();
         if (d == null || !"faturakutusu".equals(d.getScheme())) return;
         intent.setData(null);
@@ -137,6 +152,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (web == null) return;
         if (requestCode == RC_SAVE) {
             final Uri target = data == null ? null : data.getData();
             if (resultCode != RESULT_OK || target == null) return;
