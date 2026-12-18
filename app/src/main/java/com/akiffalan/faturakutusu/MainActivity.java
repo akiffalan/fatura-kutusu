@@ -55,16 +55,6 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = Ms.p(this);
-        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
-        Thread.setDefaultUncaughtExceptionHandler((th, ex) -> {
-            try {
-                java.io.StringWriter w = new java.io.StringWriter();
-                ex.printStackTrace(new java.io.PrintWriter(w));
-                String trace = w.toString();
-                prefs.edit().putString("crash", trace.length() > 4000 ? trace.substring(0, 4000) : trace).commit();
-            } catch (Throwable ignored) { }
-            if (prev != null) prev.uncaughtException(th, ex);
-        });
         try { DailyJob.schedule(this); } catch (Exception e) { prefs.edit().putString("crash", "Günlük kontrol kurulamadı: " + e).apply(); }
         web = new WebView(this);
         setContentView(web);
