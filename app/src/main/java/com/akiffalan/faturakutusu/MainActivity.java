@@ -3,62 +3,53 @@ package com.akiffalan.faturakutusu;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
-import android.util.Base64;
+import android.provider.MediaStore;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import com.google.android.gms.auth.api.identity.AuthorizationResult;
-import com.google.android.gms.auth.api.identity.Identity;
+import androidx.core.content.FileProvider;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import androidx.core.content.FileProvider;
-
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
 /**
- * Arayüz assets/index.html içinde. Bu sınıf hesap girişlerini yapar ve sayfanın
- * tarama ve gönderme isteklerini yerine getirir. Belirteçler ve şifreler
- * JavaScript tarafına hiç verilmez.
+ * Arayüz assets/ klasöründeki sayfadır. Bu sınıf paylaşılan görselleri alır, kamerayı ve
+ * dosya seçiciyi açar, kayıtları saklar ve PDF çıktısını üretir. Uygulama internete bağlanmaz.
  */
 public class MainActivity extends Activity {
-    static final int RC_GOOGLE = 9;
-    static final int RC_SAVE = 10;
+    static final String HOST = "app.fatura";
+    static final String AUTHORITY = "com.akiffalan.faturakutusu.files";
+    static final int RC_CAMERA = 11, RC_PICK = 12, RC_SAVE = 13;
 
     WebView web;
-    SharedPreferences prefs;
-    final ExecutorService pool = Executors.newFixedThreadPool(3);
+    final ExecutorService pool = Executors.newSingleThreadExecutor();
+    final List<String> pending = new ArrayList<>();
+    File cameraFile, lastPdf;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        prefs = Ms.p(this);
-        String crash = prefs.getString("crash", "");
+        String crash = getSharedPreferences("fk", MODE_PRIVATE).getString("crash", "");
         if (!crash.isEmpty()) {
             // Önceki açılış hatayla kapandı: hatayı göster, normal açılışı bir sonraki sefere bırak.
-            prefs.edit().remove("crash").apply();
+            getSharedPreferences("fk", MODE_PRIVATE).edit().remove("crash").apply();
             android.widget.TextView tv = new android.widget.TextView(this);
             tv.setText("Uygulama son açılışta hata verdi. Bu ekranın görüntüsünü gönderin, sonra uygulamayı kapatıp yeniden açın.\n\n" + crash);
             tv.setTextSize(11);
@@ -69,26 +60,54 @@ public class MainActivity extends Activity {
             setContentView(sv);
             return;
         }
-        try { DailyJob.schedule(this); } catch (Exception e) { prefs.edit().putString("crash", "Günlük kontrol kurulamadı: " + e).apply(); }
+        try { Remind.schedule(this); } catch (Exception ignored) { }
         web = new WebView(this);
         setContentView(web);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
+        s.setTextZoom(100);
+        web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
         web.addJavascriptInterface(new Bridge(), "Native");
         web.setWebViewClient(new WebViewClient() {
             @Override
-            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                String u = r.getUrl().toString();
-                if (u.startsWith("file:///android_asset/")) return false;
-                if (u.startsWith("https://")) {
-                    try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (Exception ignored) { }
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if (!HOST.equals(u.getHost())) {
+                    return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                 }
-                return true;
+                return serve(u.getPath() == null ? "/" : u.getPath());
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                return !HOST.equals(r.getUrl().getHost());
             }
         });
-        web.loadUrl("file:///android_asset/index.html");
+        web.loadUrl("https://" + HOST + "/index.html");
         handleIntent(getIntent());
+    }
+
+    /** Sayfanın dosyalarını ve fatura görsellerini uygulamanın içinden verir; ağa çıkılmaz. */
+    WebResourceResponse serve(String path) {
+        try {
+            InputStream in;
+            String mime;
+            if (path.startsWith("/inv/") || path.startsWith("/thumb/") || path.startsWith("/tmp/")) {
+                String[] p = path.split("/");
+                File dir = "tmp".equals(p[1]) ? Store.cache(this, "tmp") : Store.dir(this, p[1]);
+                in = new FileInputStream(new File(dir, Store.clean(p[2])));
+                mime = "image/jpeg";
+            } else {
+                String name = path.substring(1);
+                in = getAssets().open(name);
+                mime = name.endsWith(".js") ? "text/javascript" : name.endsWith(".css") ? "text/css"
+                        : name.endsWith(".svg") ? "image/svg+xml" : "text/html";
+            }
+            return new WebResourceResponse(mime, mime.startsWith("image/jp") ? null : "utf-8", in);
+        } catch (Exception e) {
+            return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null, new ByteArrayInputStream(new byte[0]));
+        }
     }
 
     @Override
@@ -100,255 +119,274 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        moveTaskToBack(true);
-    }
-
-    /* ---------- Microsoft girişi (OAuth 2.0 + PKCE, tarayıcıda) ---------- */
-
-    void handleIntent(Intent intent) {
-        if (web == null) return;
-        final Uri d = intent == null ? null : intent.getData();
-        if (d == null || !"faturakutusu".equals(d.getScheme())) return;
-        intent.setData(null);
-        final String code = d.getQueryParameter("code");
-        final String state = d.getQueryParameter("state");
-        final String err = d.getQueryParameter("error_description");
-        final String expected = prefs.getString("pk_state", "");
-        final String verifier = prefs.getString("pk_verifier", "");
-        prefs.edit().remove("pk_state").remove("pk_verifier").apply();
-        if (code == null) { accountsChanged(err != null ? err : "Microsoft girişi tamamlanmadı."); return; }
-        if (expected.isEmpty() || !expected.equals(state)) { accountsChanged("Giriş doğrulanamadı, tekrar dene."); return; }
-        pool.execute(() -> {
-            try {
-                String form = "client_id=" + Ms.enc(Ms.clientId(this))
-                        + "&grant_type=authorization_code&code=" + Ms.enc(code)
-                        + "&redirect_uri=" + Ms.enc(Ms.REDIRECT)
-                        + "&code_verifier=" + Ms.enc(verifier)
-                        + "&scope=" + Ms.enc(Ms.SCOPE);
-                String[] r = Ms.http("POST", Ms.AUTH + "token", null, "application/x-www-form-urlencoded", form);
-                JSONObject t = new JSONObject(r[1]);
-                if (!t.has("access_token")) throw new Exception(t.optString("error_description", "Belirteç alınamadı."));
-                String[] me = Ms.http("GET", Ms.GRAPH + "v1.0/me", t.getString("access_token"), null, null);
-                JSONObject m = new JSONObject(me[1]);
-                String email = m.optString("mail", "");
-                if (email.isEmpty() || "null".equals(email)) email = m.optString("userPrincipalName", "hesap");
-                JSONObject a = new JSONObject();
-                a.put("id", UUID.randomUUID().toString());
-                a.put("provider", "ms");
-                a.put("email", email);
-                a.put("access", t.getString("access_token"));
-                a.put("refresh", t.optString("refresh_token", ""));
-                a.put("exp", System.currentTimeMillis() + t.optLong("expires_in", 3000) * 1000);
-                Ms.putAccount(this, a);
-                accountsChanged("");
-            } catch (Exception e) {
-                accountsChanged("Hesap eklenemedi: " + Ms.friendly(e));
-            }
+        if (web == null) { super.onBackPressed(); return; }
+        web.evaluateJavascript("window.onBack?window.onBack():false", v -> {
+            if (!"true".equals(v)) moveTaskToBack(true);
         });
     }
 
-    /* ---------- Google girişi (Google Play hizmetleri) ---------- */
+    /* ---------- dosya alma: paylaşım, kamera, galeri ---------- */
+
+    void handleIntent(Intent intent) {
+        if (web == null || intent == null || intent.getAction() == null) return;
+        List<Uri> uris = new ArrayList<>();
+        if (Intent.ACTION_SEND.equals(intent.getAction())) {
+            Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (u != null) uris.add(u);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) {
+            ArrayList<Uri> l = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (l != null) uris.addAll(l);
+        }
+        intent.setAction(Intent.ACTION_MAIN);
+        if (!uris.isEmpty()) take(uris);
+    }
+
+    /** Dosyaları arka planda içeri alır, sonra sayfaya haber verir. */
+    void take(final List<Uri> uris) {
+        js("window.onBusy&&window.onBusy(true)");
+        pool.execute(() -> {
+            String error = "";
+            for (Uri u : uris) {
+                try {
+                    List<String> names = Store.importUri(this, u);
+                    synchronized (pending) { pending.addAll(names); }
+                } catch (Throwable e) {
+                    error = e.getMessage() == null ? "Dosya alınamadı." : e.getMessage();
+                }
+            }
+            js("window.onIncoming&&window.onIncoming(" + JSONObject.quote(error) + ")");
+        });
+    }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (web == null) return;
-        if (requestCode == RC_SAVE) {
-            final Uri target = data == null ? null : data.getData();
-            if (resultCode != RESULT_OK || target == null) return;
+        if (web == null || resultCode != RESULT_OK) return;
+        if (requestCode == RC_CAMERA && cameraFile != null && cameraFile.length() > 0) {
+            List<Uri> one = new ArrayList<>();
+            one.add(FileProvider.getUriForFile(this, AUTHORITY, cameraFile));
+            take(one);
+        } else if (requestCode == RC_PICK && data != null) {
+            List<Uri> uris = new ArrayList<>();
+            ClipData clip = data.getClipData();
+            for (int i = 0; clip != null && i < clip.getItemCount(); i++) uris.add(clip.getItemAt(i).getUri());
+            if (uris.isEmpty() && data.getData() != null) uris.add(data.getData());
+            if (!uris.isEmpty()) take(uris);
+        } else if (requestCode == RC_SAVE && data != null && data.getData() != null && lastPdf != null) {
+            final Uri target = data.getData();
             pool.execute(() -> {
-                try {
-                    File zip;
-                    synchronized (Ms.lock) { zip = lastZip; }
-                    try (OutputStream o = getContentResolver().openOutputStream(target)) { o.write(readAll(zip)); }
-                    saved("ZIP dosyası kaydedildi.");
+                try (OutputStream o = getContentResolver().openOutputStream(target)) {
+                    o.write(Store.readAll(new FileInputStream(lastPdf)));
+                    js("window.onSaved&&window.onSaved(true)");
                 } catch (Exception e) {
-                    saved("Dosya kaydedilemedi.");
+                    js("window.onSaved&&window.onSaved(false)");
                 }
             });
-            return;
-        }
-        if (requestCode != RC_GOOGLE) return;
-        try {
-            AuthorizationResult r = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data);
-            finishGoogle(r.getAccessToken());
-        } catch (Exception e) {
-            accountsChanged("Google girişi tamamlanmadı.");
         }
     }
 
-    void finishGoogle(final String token) {
-        if (token == null) { accountsChanged("Google izin vermedi."); return; }
-        pool.execute(() -> {
-            try {
-                JSONObject a = new JSONObject();
-                a.put("id", UUID.randomUUID().toString());
-                a.put("provider", "google");
-                a.put("email", Gm.emailOf(token));
-                Ms.putAccount(this, a);
-                accountsChanged("");
-            } catch (Exception e) {
-                accountsChanged("Gmail hesabı eklenemedi: " + Ms.friendly(e));
-            }
-        });
+    void js(final String code) {
+        runOnUiThread(() -> { if (web != null) web.evaluateJavascript(code, null); });
     }
 
-    void accountsChanged(final String msg) {
-        runOnUiThread(() -> web.evaluateJavascript(
-                "window.onAccountsChanged&&window.onAccountsChanged(" + JSONObject.quote(msg == null ? "" : msg) + ")", null));
-    }
-
-    void reply(final String reqId, final int status, final String text) {
-        runOnUiThread(() -> web.evaluateJavascript(
-                "window.onNative(" + JSONObject.quote(reqId) + "," + status + "," + JSONObject.quote(text == null ? "" : text) + ")", null));
-    }
-
-    void fail(String reqId, Exception e) {
-        try { reply(reqId, 500, new JSONObject().put("message", Ms.friendly(e)).toString()); }
-        catch (Exception ignored) { reply(reqId, 500, ""); }
+    String data() {
+        return Store.load(this).toString();
     }
 
     class Bridge {
-        /** Önceki çalışmada uygulama kapandıysa hata kaydını verir ve siler. */
+        /** Bütün kayıtlar ve ayarlar. */
         @JavascriptInterface
-        public String lastCrash() {
-            String c = prefs.getString("crash", "");
-            if (!c.isEmpty()) prefs.edit().remove("crash").apply();
-            return c;
+        public String data() {
+            return MainActivity.this.data();
+        }
+
+        /** İçeri alınmış ama henüz kaydedilmemiş görsellerin adları. */
+        @JavascriptInterface
+        public String pending() {
+            synchronized (pending) { return new JSONArray(pending).toString(); }
         }
 
         @JavascriptInterface
-        public boolean hasMsClient() {
-            return !Ms.clientId(MainActivity.this).isEmpty();
+        public void discard() {
+            synchronized (pending) {
+                for (String n : pending) new File(Store.cache(MainActivity.this, "tmp"), Store.clean(n)).delete();
+                pending.clear();
+            }
         }
 
+        /**
+         * Bekleyen görselleri fatura olarak kaydeder.
+         * Girdi: {files:[ad], month:"2026-12", cat, amount, note}. Dönüş: güncel veri.
+         */
         @JavascriptInterface
-        public boolean msClientBuiltIn() {
-            return !Ms.DEFAULT_CLIENT_ID.isEmpty();
-        }
-
-        @JavascriptInterface
-        public String getClientId() {
-            return prefs.getString("client_id", "");
-        }
-
-        @JavascriptInterface
-        public void setClientId(String id) {
-            prefs.edit().putString("client_id", id == null ? "" : id.trim()).apply();
-        }
-
-        @JavascriptInterface
-        public String accounts() {
+        public String commit(String json) {
             try {
-                JSONArray all = Ms.loadAccounts(MainActivity.this), out = new JSONArray();
-                for (int i = 0; i < all.length(); i++) {
-                    JSONObject a = all.getJSONObject(i), o = new JSONObject();
-                    o.put("id", a.optString("id"));
-                    o.put("email", a.optString("email"));
-                    o.put("provider", a.optString("provider", "ms"));
-                    out.put(o);
+                JSONObject in = new JSONObject(json);
+                JSONArray files = in.getJSONArray("files");
+                JSONObject db = Store.load(MainActivity.this);
+                JSONArray recs = db.getJSONArray("records");
+                for (int i = 0; i < files.length(); i++) {
+                    String name = Store.clean(files.getString(i));
+                    Store.promote(MainActivity.this, name);
+                    JSONObject r = new JSONObject();
+                    r.put("id", UUID.randomUUID().toString());
+                    r.put("file", name);
+                    r.put("month", in.getString("month"));
+                    r.put("cat", in.optString("cat", "Diğer"));
+                    if (in.has("amount") && !in.isNull("amount") && files.length() == 1) r.put("amount", in.getDouble("amount"));
+                    r.put("note", in.optString("note", ""));
+                    r.put("addedAt", System.currentTimeMillis());
+                    recs.put(r);
+                    synchronized (pending) { pending.remove(name); }
                 }
-                return out.toString();
+                Store.save(MainActivity.this, db);
+                return db.toString();
+            } catch (Throwable e) {
+                return MainActivity.this.data();
+            }
+        }
+
+        /** Bir kaydın ayını, türünü, tutarını ya da notunu değiştirir. */
+        @JavascriptInterface
+        public String update(String json) {
+            try {
+                JSONObject in = new JSONObject(json);
+                JSONObject db = Store.load(MainActivity.this);
+                JSONArray recs = db.getJSONArray("records");
+                for (int i = 0; i < recs.length(); i++) {
+                    JSONObject r = recs.getJSONObject(i);
+                    if (!in.getString("id").equals(r.optString("id"))) continue;
+                    r.put("month", in.optString("month", r.optString("month")));
+                    r.put("cat", in.optString("cat", r.optString("cat")));
+                    r.put("note", in.optString("note", ""));
+                    if (in.has("amount") && !in.isNull("amount")) r.put("amount", in.getDouble("amount"));
+                    else r.remove("amount");
+                }
+                Store.save(MainActivity.this, db);
+                return db.toString();
             } catch (Exception e) {
-                return "[]";
+                return MainActivity.this.data();
             }
         }
 
         @JavascriptInterface
-        public void removeAccount(String id) {
+        public String remove(String id) {
             try {
-                synchronized (Ms.lock) {
-                    JSONArray all = Ms.loadAccounts(MainActivity.this), now = new JSONArray();
-                    for (int i = 0; i < all.length(); i++) {
-                        if (!id.equals(all.getJSONObject(i).optString("id"))) now.put(all.getJSONObject(i));
-                    }
-                    Ms.saveAccounts(MainActivity.this, now);
+                JSONObject db = Store.load(MainActivity.this);
+                JSONArray recs = db.getJSONArray("records"), keep = new JSONArray();
+                for (int i = 0; i < recs.length(); i++) {
+                    JSONObject r = recs.getJSONObject(i);
+                    if (id.equals(r.optString("id"))) Store.deleteImages(MainActivity.this, r.optString("file"));
+                    else keep.put(r);
                 }
-            } catch (Exception ignored) { }
-            accountsChanged("");
-        }
-
-        /** Tarayıcıda Microsoft giriş sayfasını açar. Dönüş: "ok", "noclient" ya da "error". */
-        @JavascriptInterface
-        public String addMs(String hint) {
-            String cid = Ms.clientId(MainActivity.this);
-            if (cid.isEmpty()) return "noclient";
-            try {
-                byte[] rnd = new byte[32];
-                new SecureRandom().nextBytes(rnd);
-                int flags = Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP;
-                String verifier = Base64.encodeToString(rnd, flags);
-                String challenge = Base64.encodeToString(
-                        MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)), flags);
-                String state = UUID.randomUUID().toString();
-                prefs.edit().putString("pk_verifier", verifier).putString("pk_state", state).apply();
-                String url = Ms.AUTH + "authorize?client_id=" + Ms.enc(cid)
-                        + "&response_type=code&redirect_uri=" + Ms.enc(Ms.REDIRECT)
-                        + "&response_mode=query&scope=" + Ms.enc(Ms.SCOPE)
-                        + "&state=" + Ms.enc(state)
-                        + "&code_challenge=" + Ms.enc(challenge)
-                        + "&code_challenge_method=S256"
-                        + (hint == null || hint.trim().isEmpty() ? "&prompt=select_account" : "&login_hint=" + Ms.enc(hint.trim()));
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                return "ok";
+                db.put("records", keep);
+                Store.save(MainActivity.this, db);
+                return db.toString();
             } catch (Exception e) {
-                return "error";
+                return MainActivity.this.data();
             }
         }
 
-        /** Google'ın izin ekranını açar. Sonuç onAccountsChanged ile bildirilir. */
         @JavascriptInterface
-        public void addGoogle(final String hint) {
-            runOnUiThread(() -> Identity.getAuthorizationClient(MainActivity.this)
-                    .authorize(Gm.request(hint))
-                    .addOnSuccessListener(r -> {
-                        try {
-                            if (r.hasResolution() && r.getPendingIntent() != null) {
-                                startIntentSenderForResult(r.getPendingIntent().getIntentSender(), RC_GOOGLE, null, 0, 0, 0);
-                            } else {
-                                finishGoogle(r.getAccessToken());
-                            }
-                        } catch (Exception e) {
-                            accountsChanged("Google giriş ekranı açılamadı.");
-                        }
-                    })
-                    .addOnFailureListener(e -> accountsChanged("Google girişi başlatılamadı: " + e.getMessage())));
+        public String setSettings(String json) {
+            try {
+                JSONObject db = Store.load(MainActivity.this);
+                db.put("settings", new JSONObject(json));
+                Store.save(MainActivity.this, db);
+                return db.toString();
+            } catch (Exception e) {
+                return MainActivity.this.data();
+            }
         }
 
-        /** Uygulama şifresiyle hesap ekler; önce sunucuya bağlanmayı dener. */
         @JavascriptInterface
-        public void addImap(final String json) {
-            pool.execute(() -> {
+        public void camera() {
+            runOnUiThread(() -> {
                 try {
-                    JSONObject in = new JSONObject(json);
-                    JSONObject a = new JSONObject();
-                    a.put("id", UUID.randomUUID().toString());
-                    a.put("provider", "imap");
-                    a.put("email", in.getString("email").trim());
-                    a.put("imapHost", in.getString("imapHost").trim());
-                    a.put("imapPort", in.optInt("imapPort", 993));
-                    a.put("secret", Ms.seal(in.getString("password").replace(" ", "")));
-                    Im.verify(a);
-                    Ms.putAccount(MainActivity.this, a);
-                    accountsChanged("");
-                } catch (javax.mail.AuthenticationFailedException e) {
-                    accountsChanged("Giriş reddedildi. Normal şifre yerine uygulama şifresi girdiğinden emin ol.");
+                    cameraFile = new File(Store.cache(MainActivity.this, "cam"), "foto.jpg");
+                    cameraFile.delete();
+                    Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                    Uri out = FileProvider.getUriForFile(MainActivity.this, AUTHORITY, cameraFile);
+                    i.putExtra(MediaStore.EXTRA_OUTPUT, out);
+                    i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    i.setClipData(ClipData.newRawUri("foto", out));
+                    startActivityForResult(i, RC_CAMERA);
                 } catch (Exception e) {
-                    accountsChanged("Hesaba bağlanılamadı: " + Ms.friendly(e));
+                    js("window.onIncoming&&window.onIncoming('Kamera açılamadı.')");
                 }
             });
         }
 
-        /** Arka plandaki günlük kontrolün kullanacağı ayarlar (türler, kurallar, gönderen kısıtı). */
         @JavascriptInterface
-        public void setConfig(String json) {
-            prefs.edit().putString("cfg", json == null ? "{}" : json).apply();
+        public void pick() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "application/pdf"});
+                    i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    startActivityForResult(i, RC_PICK);
+                } catch (Exception e) {
+                    js("window.onIncoming&&window.onIncoming('Dosya seçici açılamadı.')");
+                }
+            });
         }
 
-        /** Günlük kontrolün bulduğu mailler: {at, items}. Yoksa boş metin. */
+        /**
+         * PDF üretir. Girdi: {fileName, title, subtitle, total, rows:[{l, r, s}], pages:[{file, caption}]}.
+         * Sonuç window.onExported(başarılı, sayfaSayısı ya da hata) ile bildirilir.
+         */
         @JavascriptInterface
-        public String bgCache(String key) {
-            return prefs.getString("bg_" + key, "");
+        public void exportPdf(final String json) {
+            pool.execute(() -> {
+                try {
+                    JSONObject spec = new JSONObject(json);
+                    File dir = Store.cache(MainActivity.this, "out");
+                    File[] old = dir.listFiles();
+                    for (int i = 0; old != null && i < old.length; i++) old[i].delete();
+                    String name = spec.optString("fileName", "Faturalar").replaceAll("[\\\\/:*?\"<>|]", " ").trim();
+                    File f = new File(dir, (name.isEmpty() ? "Faturalar" : name) + ".pdf");
+                    int pages = Pdf.build(MainActivity.this, f, spec);
+                    lastPdf = f;
+                    js("window.onExported&&window.onExported(true," + pages + ")");
+                } catch (Throwable e) {
+                    js("window.onExported&&window.onExported(false," + JSONObject.quote(String.valueOf(e.getMessage())) + ")");
+                }
+            });
+        }
+
+        /** Son üretilen PDF'i Android'in paylaş menüsüyle paylaşır. */
+        @JavascriptInterface
+        public void sharePdf() {
+            runOnUiThread(() -> {
+                try {
+                    if (lastPdf == null) return;
+                    Uri u = FileProvider.getUriForFile(MainActivity.this, AUTHORITY, lastPdf);
+                    Intent i = new Intent(Intent.ACTION_SEND);
+                    i.setType("application/pdf");
+                    i.putExtra(Intent.EXTRA_STREAM, u);
+                    i.putExtra(Intent.EXTRA_SUBJECT, lastPdf.getName().replace(".pdf", ""));
+                    i.setClipData(ClipData.newRawUri("pdf", u));
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(i, "Faturaları paylaş"));
+                } catch (Exception ignored) { }
+            });
+        }
+
+        /** Son üretilen PDF'i kullanıcının seçtiği klasöre kaydeder. */
+        @JavascriptInterface
+        public void savePdf() {
+            runOnUiThread(() -> {
+                try {
+                    if (lastPdf == null) return;
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("application/pdf");
+                    i.putExtra(Intent.EXTRA_TITLE, lastPdf.getName());
+                    startActivityForResult(i, RC_SAVE);
+                } catch (Exception ignored) { }
+            });
         }
 
         @JavascriptInterface
@@ -357,146 +395,5 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7));
             }
         }
-
-        /** Bütün hesapları tarar. Yanıt: {items, errors, any}. */
-        @JavascriptInterface
-        public void scan(final String reqId, final int y, final int m) {
-            pool.execute(() -> {
-                try {
-                    JSONObject cfg = new JSONObject(prefs.getString("cfg", "{}"));
-                    JSONObject res = Ms.scan(MainActivity.this, cfg, y, m);
-                    JSONArray items = res.getJSONArray("items");
-                    Set<String> seen = new HashSet<>(prefs.getStringSet("seen", new HashSet<String>()));
-                    for (int i = 0; i < items.length(); i++) seen.add(items.getJSONObject(i).optString("id"));
-                    prefs.edit().putStringSet("seen", seen).apply();
-                    reply(reqId, 200, res.toString());
-                } catch (Exception e) {
-                    fail(reqId, e);
-                }
-            });
-        }
-
-        /**
-         * Ayın faturalarını telefona indirir ve bir ZIP hazırlar.
-         * Girdi: {zipName, summaryCsv, items:[{id, acc, prefix}]}.
-         * Yanıt: {files:[ad], zip, failed:[{id, message}]}.
-         */
-        @JavascriptInterface
-        public void bundle(final String reqId, final String json) {
-            pool.execute(() -> {
-                try {
-                    JSONObject in = new JSONObject(json);
-                    File dir = new File(getCacheDir(), "bundle");
-                    if (dir.isDirectory()) for (File old : dir.listFiles()) old.delete();
-                    dir.mkdirs();
-                    JSONArray items = in.getJSONArray("items"), names = new JSONArray(), failed = new JSONArray();
-                    List<File> files = new ArrayList<>();
-                    for (int i = 0; i < items.length(); i++) {
-                        JSONObject it = items.getJSONObject(i);
-                        try {
-                            JSONObject acc = Ms.account(MainActivity.this, it.optString("acc"));
-                            if (acc == null) throw new Exception("Bu mailin hesabı artık ekli değil.");
-                            for (Ms.F f : Ms.files(MainActivity.this, acc, it)) {
-                                files.add(write(dir, Ms.safe(it.optString("prefix")) + " - " + Ms.safe(f.name), f.data));
-                            }
-                        } catch (Exception e) {
-                            failed.put(new JSONObject().put("id", it.optString("id")).put("message", Ms.friendly(e)));
-                        }
-                    }
-                    if (!files.isEmpty() && in.has("summaryCsv")) {
-                        files.add(write(dir, "Ozet.csv", ("\uFEFF" + in.getString("summaryCsv")).getBytes(StandardCharsets.UTF_8)));
-                    }
-                    File zip = new File(dir, Ms.safe(in.optString("zipName", "Faturalar")) + ".zip");
-                    try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(zip))) {
-                        for (File f : files) {
-                            z.putNextEntry(new ZipEntry(f.getName()));
-                            z.write(readAll(f));
-                            z.closeEntry();
-                        }
-                    }
-                    for (File f : files) names.put(f.getName());
-                    synchronized (Ms.lock) { lastFiles = files; lastZip = files.isEmpty() ? null : zip; }
-                    reply(reqId, 200, new JSONObject().put("files", names).put("zip", zip.getName()).put("failed", failed).toString());
-                } catch (Exception e) {
-                    fail(reqId, e);
-                }
-            });
-        }
-
-        /** Derlenen dosyaları Android'in paylaş menüsüyle paylaşır. */
-        @JavascriptInterface
-        public void share(final boolean asZip) {
-            runOnUiThread(() -> {
-                try {
-                    ArrayList<Uri> uris = new ArrayList<>();
-                    synchronized (Ms.lock) {
-                        if (asZip && lastZip != null) uris.add(uri(lastZip));
-                        else for (File f : lastFiles) uris.add(uri(f));
-                    }
-                    if (uris.isEmpty()) return;
-                    Intent i = new Intent(uris.size() == 1 ? Intent.ACTION_SEND : Intent.ACTION_SEND_MULTIPLE);
-                    i.setType(asZip ? "application/zip" : "*/*");
-                    if (uris.size() == 1) i.putExtra(Intent.EXTRA_STREAM, uris.get(0));
-                    else i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
-                    ClipData clip = ClipData.newRawUri("Faturalar", uris.get(0));
-                    for (int k = 1; k < uris.size(); k++) clip.addItem(new ClipData.Item(uris.get(k)));
-                    i.setClipData(clip);
-                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivity(Intent.createChooser(i, "Faturaları paylaş"));
-                } catch (Exception e) {
-                    saved("Paylaşım açılamadı.");
-                }
-            });
-        }
-
-        /** ZIP dosyasını kullanıcının seçtiği yere kaydeder. */
-        @JavascriptInterface
-        public void saveZip() {
-            runOnUiThread(() -> {
-                try {
-                    File zip;
-                    synchronized (Ms.lock) { zip = lastZip; }
-                    if (zip == null) return;
-                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                    i.addCategory(Intent.CATEGORY_OPENABLE);
-                    i.setType("application/zip");
-                    i.putExtra(Intent.EXTRA_TITLE, zip.getName());
-                    startActivityForResult(i, RC_SAVE);
-                } catch (Exception e) {
-                    saved("Kaydetme ekranı açılamadı.");
-                }
-            });
-        }
-    }
-
-    List<File> lastFiles = new ArrayList<>();
-    File lastZip;
-
-    Uri uri(File f) {
-        return FileProvider.getUriForFile(this, "com.akiffalan.faturakutusu.files", f);
-    }
-
-    static byte[] readAll(File f) throws Exception {
-        try (FileInputStream in = new FileInputStream(f)) {
-            byte[] b = new byte[(int) f.length()];
-            int off = 0, n;
-            while (off < b.length && (n = in.read(b, off, b.length - off)) > 0) off += n;
-            return b;
-        }
-    }
-
-    /** Aynı adda dosya varsa sonuna sayı ekler. */
-    static File write(File dir, String name, byte[] data) throws Exception {
-        File f = new File(dir, name);
-        int dot = name.lastIndexOf('.');
-        for (int n = 2; f.exists(); n++) {
-            f = new File(dir, dot > 0 ? name.substring(0, dot) + " (" + n + ")" + name.substring(dot) : name + " (" + n + ")");
-        }
-        try (FileOutputStream o = new FileOutputStream(f)) { o.write(data); }
-        return f;
-    }
-
-    void saved(final String msg) {
-        runOnUiThread(() -> web.evaluateJavascript("window.onSaved&&window.onSaved(" + JSONObject.quote(msg) + ")", null));
     }
 }

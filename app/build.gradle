@@ -6,8 +6,8 @@ android {
         applicationId 'com.akiffalan.faturakutusu'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '0.1'
+        versionCode 2
+        versionName '0.2'
     }
     signingConfigs {
         debug {
@@ -17,21 +17,12 @@ android {
             keyPassword 'android'
         }
     }
-    packaging {
-        resources {
-            excludes += ['META-INF/NOTICE.md', 'META-INF/LICENSE.md', 'META-INF/NOTICE', 'META-INF/LICENSE']
-        }
-    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
 }
-
 dependencies {
     implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
     implementation 'androidx.core:core:1.13.1'
-    implementation 'com.google.android.gms:play-services-auth:21.2.0'
-    implementation 'com.sun.mail:android-mail:1.6.7'
-    implementation 'com.sun.mail:android-activation:1.6.7'
 }
