@@ -389,6 +389,15 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** Kaydetme gibi tamamlanan işlemlerde hafif bir titreşim. */
+        @JavascriptInterface
+        public void haptic() {
+            runOnUiThread(() -> {
+                if (web != null) web.performHapticFeedback(android.os.Build.VERSION.SDK_INT >= 30
+                        ? android.view.HapticFeedbackConstants.CONFIRM : android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            });
+        }
+
         @JavascriptInterface
         public void askNotify() {
             if (android.os.Build.VERSION.SDK_INT >= 33) {

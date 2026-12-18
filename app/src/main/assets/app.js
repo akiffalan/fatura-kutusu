@@ -59,11 +59,58 @@ $("grid").onclick=function(e){var c=e.target.closest(".card");if(!c)return;
 $("prevM").onclick=function(){ym.m--;if(ym.m<0){ym.m=11;ym.y--}render();window.scrollTo(0,0)};
 $("nextM").onclick=function(){ym.m++;if(ym.m>11){ym.m=0;ym.y++}render();window.scrollTo(0,0)};
 
-/* ---------- alttan açılan sayfa ---------- */
-function openSheet(html,onClose){$("sheet").innerHTML=html;$("shade").hidden=false;$("sheet").scrollTop=0;closeHook=onClose||null}
-function closeSheet(){if($("shade").hidden)return;$("shade").hidden=true;$("sheet").innerHTML="";var h=closeHook;closeHook=null;if(h)h()}
-$("shade").onclick=function(e){if(e.target===$("shade"))closeSheet()};
-window.onBack=function(){if(!$("shade").hidden){closeSheet();return true}return false};
+/* ---------- alttan açılan sayfa ----------
+   Parmak ekrandayken sayfa parmağı birebir izler; bırakınca geçiş tamamlar.
+   Uzaklık ya da hız eşiği aşılırsa kapanır, aşılmazsa hızla yerine döner. */
+var shade=$("shade"),sheet=$("sheet"),dim=$("dim"),body=$("sheetBody");
+var sheetOpen=false,hideTimer=0;
+function openSheet(html,onClose){
+  body.innerHTML=html;body.scrollTop=0;closeHook=onClose||null;
+  if(sheetOpen)return;
+  sheetOpen=true;clearTimeout(hideTimer);
+  shade.hidden=false;shade.classList.remove("snap","drag");sheet.style.transform="";dim.style.opacity="";
+  sheet.getBoundingClientRect();           // başlangıç konumunu uygula, sonra geçişi başlat
+  shade.classList.add("open");
+}
+function closeSheet(){
+  if(!sheetOpen)return;
+  sheetOpen=false;shade.classList.remove("open","drag");sheet.style.transform="";dim.style.opacity="";
+  if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
+  var h=closeHook;closeHook=null;if(h)h();
+  clearTimeout(hideTimer);
+  hideTimer=setTimeout(function(){if(!sheetOpen){shade.hidden=true;shade.classList.remove("snap");body.innerHTML=""}},520);
+}
+dim.onclick=closeSheet;
+window.onBack=function(){if(!$("viewer").hidden){$("viewer").hidden=true;return true}if(sheetOpen){closeSheet();return true}return false};
+(function(){
+  var g=$("grab"),startY=0,base=0,h=1,lastY=0,lastT=0,vel=0,active=false;
+  function currentY(){var m=new DOMMatrixReadOnly(getComputedStyle(sheet).transform);return m.m42||0}
+  g.addEventListener("pointerdown",function(e){
+    if(!sheetOpen)return;
+    active=true;base=currentY();startY=e.clientY;lastY=e.clientY;lastT=e.timeStamp;vel=0;h=sheet.offsetHeight||1;
+    shade.classList.remove("snap");shade.classList.add("drag");sheet.style.transform="translateY("+base+"px)";
+    g.setPointerCapture(e.pointerId);
+  });
+  g.addEventListener("pointermove",function(e){
+    if(!active)return;
+    var y=base+(e.clientY-startY);
+    if(y<0)y=y*0.2;                         // yukarı doğru esneme: sert durmak yerine direnç
+    sheet.style.transform="translateY("+y+"px)";
+    dim.style.opacity=String(Math.max(0,Math.min(1,1-y/h)));
+    var dt=e.timeStamp-lastT;if(dt>0){vel=(e.clientY-lastY)/dt;lastY=e.clientY;lastT=e.timeStamp}
+  });
+  function end(e){
+    if(!active)return;active=false;
+    var y=base+(e.clientY-startY);
+    shade.classList.remove("drag");
+    if(y>h*0.35||vel>0.5){closeSheet()}
+    else{shade.classList.add("snap");sheet.style.transform="";dim.style.opacity=""}
+  }
+  g.addEventListener("pointerup",end);g.addEventListener("pointercancel",end);
+})();
+$("viewerClose").onclick=function(){$("viewer").hidden=true};
+function viewImage(src){$("viewerImg").src=src;$("viewer").hidden=false;$("viewer").scrollTop=0}
+function buzz(){try{if(N.haptic)N.haptic()}catch(e){}}
 
 /* Tür ve ay seçimi ile tutar ve not alanları: yeni fatura ve düzenleme sayfalarında ortak. */
 function formHtml(st){
@@ -106,7 +153,7 @@ function openNew(files){
       load(N.commit(JSON.stringify({files:files,month:v.month,cat:v.cat,amount:v.amount,note:v.note})));
       db.settings.lastCat=v.cat;load(N.setSettings(JSON.stringify(db.settings)));
       var p=v.month.split("-");ym={y:+p[0],m:+p[1]-1};
-      closeSheet();render();toast(st.multi?files.length+" fatura eklendi":"Fatura eklendi");
+      closeSheet();render();buzz();toast(st.multi?files.length+" fatura eklendi":"Fatura eklendi");
       if(db.records.length<=files.length)N.askNotify();
     };
   }
@@ -133,14 +180,15 @@ $("openAdd").onclick=function(){
 function openDetail(r){
   var st={cat:r.cat,month:r.month,amountText:typeof r.amount==="number"?String(r.amount).replace(".",","):"",note:r.note||"",armed:false};
   function draw(){
-    openSheet('<h2>'+esc(r.cat)+'</h2><div class="full"><img alt="Fatura görseli" src="'+esc(img("inv",r.file))+'"></div>'+formHtml(st)
+    openSheet('<h2>'+esc(r.cat)+'</h2><button type="button" class="full" id="dImg" aria-label="Faturayı tam ekran aç"><img alt="" src="'+esc(img("inv",r.file))+'"></button>'+formHtml(st)
       +'<button class="btn primary wide" id="dSave" type="button">Kaydet</button>'
       +'<button class="btn danger wide" id="dDel" type="button">'+(st.armed?"Silmek için tekrar dokun":"Faturayı sil")+'</button>');
     bindForm(st,draw);
+    $("dImg").onclick=function(){viewImage(img("inv",r.file))};
     $("dSave").onclick=function(){var v=st.read();
-      load(N.update(JSON.stringify({id:r.id,month:v.month,cat:v.cat,amount:v.amount,note:v.note})));closeSheet();render();toast("Kaydedildi")};
-    $("dDel").onclick=function(){if(!st.armed){st.read();st.armed=true;draw();$("sheet").scrollTop=$("sheet").scrollHeight;return}
-      load(N.remove(r.id));closeSheet();render();toast("Fatura silindi")};
+      load(N.update(JSON.stringify({id:r.id,month:v.month,cat:v.cat,amount:v.amount,note:v.note})));closeSheet();render();buzz();toast("Kaydedildi")};
+    $("dDel").onclick=function(){if(!st.armed){st.read();st.armed=true;draw();body.scrollTop=body.scrollHeight;return}
+      load(N.remove(r.id));closeSheet();render();buzz();toast("Fatura silindi")};
   }
   draw();
 }
@@ -170,6 +218,7 @@ window.onExported=function(ok,info){
   if(!ok){b.innerHTML='<p style="color:var(--danger)">PDF oluşturulamadı. '+esc(info||"")+'</p><button class="btn wide" id="xClose" type="button">Kapat</button>';$("xClose").onclick=closeSheet;return}
   b.innerHTML='<div class="done"><span class="tick"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><strong>PDF hazır</strong><span class="muted small">'+esc(info)+' sayfa</span></div>'
     +'<div style="display:flex;flex-direction:column;gap:10px;margin-top:12px"><button class="btn primary wide" id="xShare" type="button">Paylaş</button><button class="btn wide" id="xSave" type="button">Telefona kaydet</button></div>';
+  buzz();
   $("xShare").onclick=function(){N.sharePdf();markSent()};
   $("xSave").onclick=function(){N.savePdf()};
 };
@@ -185,7 +234,7 @@ $("openSettings").onclick=function(){
       +'<label class="switch"><span><strong>Ay başında hatırlat</strong><br><span class="muted small">Geçen ayın faturaları gönderilmediyse bir bildirim gelir.</span></span><input type="checkbox" id="sRemind"'+(db.settings.remind!==false?" checked":"")+'></label>'
       +'<p class="muted small">Faturaların yalnızca bu telefonda saklanır. Uygulama internete bağlanmaz.</p>'
       +'<button class="btn wide" id="sClose" type="button">Kapat</button>');
-    $("sheet").querySelectorAll("[data-rm]").forEach(function(b){b.onclick=function(){db.settings.cats.splice(+b.dataset.rm,1);save();draw()}});
+    body.querySelectorAll("[data-rm]").forEach(function(b){b.onclick=function(){db.settings.cats.splice(+b.dataset.rm,1);save();draw()}});
     $("sAdd").onclick=function(){var v=$("sNew").value.trim();if(!v||db.settings.cats.indexOf(v)!==-1)return;db.settings.cats.push(v);save();draw()};
     $("sRemind").onchange=function(){db.settings.remind=$("sRemind").checked;save();if(db.settings.remind)N.askNotify()};
     $("sClose").onclick=closeSheet;
@@ -197,7 +246,7 @@ $("openSettings").onclick=function(){
 /* ---------- açılış ---------- */
 load();render();
 /* Uygulama bir paylaşımla açıldıysa görsel, sayfa hazır olmadan gelmiş olabilir. */
-[300,1200,3000].forEach(function(ms){setTimeout(function(){if($("shade").hidden){var p=[];try{p=JSON.parse(N.pending())}catch(e){}if(p.length){toast("");openNew(p)}}},ms)});
+[300,1200,3000].forEach(function(ms){setTimeout(function(){if(!sheetOpen){var p=[];try{p=JSON.parse(N.pending())}catch(e){}if(p.length){toast("");openNew(p)}}},ms)});
 
 /* ---------- tarayıcı önizlemesi: uygulama dışında örnek verilerle çalışır ---------- */
 function mockNative(){
@@ -213,6 +262,11 @@ function mockNative(){
   function rec(cat,amount,note,tint){return {id:"d"+(++id),file:paper(cat+" faturası",amount.toLocaleString("tr-TR",{minimumFractionDigits:2})+" TL",tint),month:k,cat:cat,amount:amount,note:note,addedAt:id}}
   var d={records:[rec("Doğalgaz",1284.4,"","#f08a24"),rec("Elektrik",978.35,"","#e5ac00"),rec("Su",415.26,"","#2f9be8"),rec("İnternet",649,"ev","#14a38b")],
          settings:{cats:["Doğalgaz","Elektrik","Su","Telefon","İnternet","Diğer"],exported:{},remind:true}};
+  if(/data=worst/.test(location.search)){   // en kötü durum verisi: uzun adlar, çok büyük tutarlar, çok kayıt
+    d.settings.cats=["Doğalgaz ve merkezi ısıtma gideri","Elektrik","Su","Diğer"];
+    d.records=[];for(var q=0;q<23;q++)d.records.push(rec(d.settings.cats[q%4],q%5===0?12345678.9:q*311.07,q%3===0?"Çok uzun bir not: ofis, depo ve ev aboneliklerinin tamamı":"",["#f08a24","#e5ac00","#2f9be8","#7b8194"][q%4]));
+    delete d.records[2].amount;
+  }
   var pend=[];
   function out(){return JSON.stringify(d)}
   return {
