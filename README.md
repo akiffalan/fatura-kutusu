@@ -1,6 +1,6 @@
 # Fatura kutusu
 
-Mail hesaplarına gelen faturaları bulan, ay ay ve tür tür listeleyen, ayın faturalarını ekleriyle birlikte muhasebeciye ileten Android uygulaması.
+Mail hesaplarına gelen faturaları bulan, ay ay ve tür tür listeleyen, ayın fatura dosyalarını telefonda derleyip paylaşmaya ya da ZIP olarak indirmeye hazırlayan Android uygulaması.
 
 - Gmail, Outlook/Hotmail, iCloud, Yahoo, Yandex ve IMAP destekleyen diğer sağlayıcılar
 - Her şey telefonda çalışır; uygulama mail sağlayıcısı dışında hiçbir sunucuya bağlanmaz
@@ -18,7 +18,7 @@ Kullanıcılar yalnızca sağlayıcının izin ekranını görür. O ekranların
 ### Google (Gmail)
 
 1. https://console.cloud.google.com → yeni proje → **APIs & Services** → **Gmail API**'yi etkinleştir.
-2. **OAuth consent screen**: External; kapsamlar `gmail.readonly` ve `gmail.send`. Test aşamasında kendi adresini **Test users**'a ekle.
+2. **OAuth consent screen**: External; kapsam yalnızca `gmail.readonly` (uygulama mail göndermez). Test aşamasında kendi adresini **Test users**'a ekle.
 3. **Credentials** → **Create credentials** → **OAuth client ID** → **Android**:
    - Package name: `com.akiffalan.faturakutusu`
    - SHA-1: `8E:24:07:76:0F:7E:34:16:C5:C4:3D:99:4C:D1:30:E2:39:52:03:35` (depodaki test anahtarı; Play Store anahtarı için ayrıca eklenir)
@@ -42,6 +42,6 @@ Kayıt gerekmez. Kullanıcı hesabından bir uygulama şifresi üretir; şifre t
 - `MainActivity.java` giriş ekranları ve arayüz köprüsü
 - `Ms.java` Microsoft Graph, sınıflandırma, ortak yardımcılar
 - `Gm.java` Gmail API
-- `Im.java` IMAP/SMTP
+- `Im.java` IMAP
 - `DailyJob.java` günlük kontrol ve bildirim
 - `debug.keystore` yalnızca test derlemelerini imzalar; Play Store için ayrı bir anahtar gerekir.

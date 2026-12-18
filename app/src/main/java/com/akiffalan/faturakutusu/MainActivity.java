@@ -1,6 +1,7 @@
 package com.akiffalan.faturakutusu;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
@@ -18,14 +19,24 @@ import com.google.android.gms.auth.api.identity.Identity;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import androidx.core.content.FileProvider;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 /**
  * Arayüz assets/index.html içinde. Bu sınıf hesap girişlerini yapar ve sayfanın
@@ -34,6 +45,7 @@ import java.util.concurrent.Executors;
  */
 public class MainActivity extends Activity {
     static final int RC_GOOGLE = 9;
+    static final int RC_SAVE = 10;
 
     WebView web;
     SharedPreferences prefs;
@@ -43,7 +55,17 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = Ms.p(this);
-        DailyJob.schedule(this);
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((th, ex) -> {
+            try {
+                java.io.StringWriter w = new java.io.StringWriter();
+                ex.printStackTrace(new java.io.PrintWriter(w));
+                String trace = w.toString();
+                prefs.edit().putString("crash", trace.length() > 4000 ? trace.substring(0, 4000) : trace).commit();
+            } catch (Throwable ignored) { }
+            if (prev != null) prev.uncaughtException(th, ex);
+        });
+        try { DailyJob.schedule(this); } catch (Exception e) { prefs.edit().putString("crash", "Günlük kontrol kurulamadı: " + e).apply(); }
         web = new WebView(this);
         setContentView(web);
         WebSettings s = web.getSettings();
@@ -125,6 +147,21 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == RC_SAVE) {
+            final Uri target = data == null ? null : data.getData();
+            if (resultCode != RESULT_OK || target == null) return;
+            pool.execute(() -> {
+                try {
+                    File zip;
+                    synchronized (Ms.lock) { zip = lastZip; }
+                    try (OutputStream o = getContentResolver().openOutputStream(target)) { o.write(readAll(zip)); }
+                    saved("ZIP dosyası kaydedildi.");
+                } catch (Exception e) {
+                    saved("Dosya kaydedilemedi.");
+                }
+            });
+            return;
+        }
         if (requestCode != RC_GOOGLE) return;
         try {
             AuthorizationResult r = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data);
@@ -166,6 +203,14 @@ public class MainActivity extends Activity {
     }
 
     class Bridge {
+        /** Önceki çalışmada uygulama kapandıysa hata kaydını verir ve siler. */
+        @JavascriptInterface
+        public String lastCrash() {
+            String c = prefs.getString("crash", "");
+            if (!c.isEmpty()) prefs.edit().remove("crash").apply();
+            return c;
+        }
+
         @JavascriptInterface
         public boolean hasMsClient() {
             return !Ms.clientId(MainActivity.this).isEmpty();
@@ -276,9 +321,6 @@ public class MainActivity extends Activity {
                     a.put("email", in.getString("email").trim());
                     a.put("imapHost", in.getString("imapHost").trim());
                     a.put("imapPort", in.optInt("imapPort", 993));
-                    a.put("smtpHost", in.getString("smtpHost").trim());
-                    a.put("smtpPort", in.optInt("smtpPort", 587));
-                    a.put("smtpSsl", in.optBoolean("smtpSsl"));
                     a.put("secret", Ms.seal(in.getString("password").replace(" ", "")));
                     Im.verify(a);
                     Ms.putAccount(MainActivity.this, a);
@@ -329,42 +371,126 @@ public class MainActivity extends Activity {
         }
 
         /**
-         * Faturaları iletir ve özet mailini gönderir.
-         * Girdi: {to, subject, html, items:[{id, acc, subject, comment}]}.
-         * Yanıt: {forwarded:[id], failed:[{id, message}], summary, summaryError}.
+         * Ayın faturalarını telefona indirir ve bir ZIP hazırlar.
+         * Girdi: {zipName, summaryCsv, items:[{id, acc, prefix}]}.
+         * Yanıt: {files:[ad], zip, failed:[{id, message}]}.
          */
         @JavascriptInterface
-        public void send(final String reqId, final String json) {
+        public void bundle(final String reqId, final String json) {
             pool.execute(() -> {
                 try {
                     JSONObject in = new JSONObject(json);
-                    String to = in.getString("to");
-                    JSONArray items = in.getJSONArray("items"), done = new JSONArray(), failed = new JSONArray();
+                    File dir = new File(getCacheDir(), "bundle");
+                    if (dir.isDirectory()) for (File old : dir.listFiles()) old.delete();
+                    dir.mkdirs();
+                    JSONArray items = in.getJSONArray("items"), names = new JSONArray(), failed = new JSONArray();
+                    List<File> files = new ArrayList<>();
                     for (int i = 0; i < items.length(); i++) {
                         JSONObject it = items.getJSONObject(i);
                         try {
                             JSONObject acc = Ms.account(MainActivity.this, it.optString("acc"));
                             if (acc == null) throw new Exception("Bu mailin hesabı artık ekli değil.");
-                            Ms.forward(MainActivity.this, acc, it, to, it.optString("comment"));
-                            done.put(it.optString("id"));
+                            for (Ms.F f : Ms.files(MainActivity.this, acc, it)) {
+                                files.add(write(dir, Ms.safe(it.optString("prefix")) + " - " + Ms.safe(f.name), f.data));
+                            }
                         } catch (Exception e) {
                             failed.put(new JSONObject().put("id", it.optString("id")).put("message", Ms.friendly(e)));
                         }
                     }
-                    JSONObject out = new JSONObject().put("forwarded", done).put("failed", failed);
-                    try {
-                        JSONArray all = Ms.loadAccounts(MainActivity.this);
-                        if (all.length() == 0) throw new Exception("Ekli hesap yok.");
-                        Ms.sendHtml(MainActivity.this, all.getJSONObject(0), to, in.getString("subject"), in.getString("html"));
-                        out.put("summary", true);
-                    } catch (Exception e) {
-                        out.put("summary", false).put("summaryError", Ms.friendly(e));
+                    if (!files.isEmpty() && in.has("summaryCsv")) {
+                        files.add(write(dir, "Ozet.csv", ("\uFEFF" + in.getString("summaryCsv")).getBytes(StandardCharsets.UTF_8)));
                     }
-                    reply(reqId, 200, out.toString());
+                    File zip = new File(dir, Ms.safe(in.optString("zipName", "Faturalar")) + ".zip");
+                    try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(zip))) {
+                        for (File f : files) {
+                            z.putNextEntry(new ZipEntry(f.getName()));
+                            z.write(readAll(f));
+                            z.closeEntry();
+                        }
+                    }
+                    for (File f : files) names.put(f.getName());
+                    synchronized (Ms.lock) { lastFiles = files; lastZip = files.isEmpty() ? null : zip; }
+                    reply(reqId, 200, new JSONObject().put("files", names).put("zip", zip.getName()).put("failed", failed).toString());
                 } catch (Exception e) {
                     fail(reqId, e);
                 }
             });
         }
+
+        /** Derlenen dosyaları Android'in paylaş menüsüyle paylaşır. */
+        @JavascriptInterface
+        public void share(final boolean asZip) {
+            runOnUiThread(() -> {
+                try {
+                    ArrayList<Uri> uris = new ArrayList<>();
+                    synchronized (Ms.lock) {
+                        if (asZip && lastZip != null) uris.add(uri(lastZip));
+                        else for (File f : lastFiles) uris.add(uri(f));
+                    }
+                    if (uris.isEmpty()) return;
+                    Intent i = new Intent(uris.size() == 1 ? Intent.ACTION_SEND : Intent.ACTION_SEND_MULTIPLE);
+                    i.setType(asZip ? "application/zip" : "*/*");
+                    if (uris.size() == 1) i.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+                    else i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                    ClipData clip = ClipData.newRawUri("Faturalar", uris.get(0));
+                    for (int k = 1; k < uris.size(); k++) clip.addItem(new ClipData.Item(uris.get(k)));
+                    i.setClipData(clip);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(i, "Faturaları paylaş"));
+                } catch (Exception e) {
+                    saved("Paylaşım açılamadı.");
+                }
+            });
+        }
+
+        /** ZIP dosyasını kullanıcının seçtiği yere kaydeder. */
+        @JavascriptInterface
+        public void saveZip() {
+            runOnUiThread(() -> {
+                try {
+                    File zip;
+                    synchronized (Ms.lock) { zip = lastZip; }
+                    if (zip == null) return;
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("application/zip");
+                    i.putExtra(Intent.EXTRA_TITLE, zip.getName());
+                    startActivityForResult(i, RC_SAVE);
+                } catch (Exception e) {
+                    saved("Kaydetme ekranı açılamadı.");
+                }
+            });
+        }
+    }
+
+    List<File> lastFiles = new ArrayList<>();
+    File lastZip;
+
+    Uri uri(File f) {
+        return FileProvider.getUriForFile(this, "com.akiffalan.faturakutusu.files", f);
+    }
+
+    static byte[] readAll(File f) throws Exception {
+        try (FileInputStream in = new FileInputStream(f)) {
+            byte[] b = new byte[(int) f.length()];
+            int off = 0, n;
+            while (off < b.length && (n = in.read(b, off, b.length - off)) > 0) off += n;
+            return b;
+        }
+    }
+
+    /** Aynı adda dosya varsa sonuna sayı ekler. */
+    static File write(File dir, String name, byte[] data) throws Exception {
+        File f = new File(dir, name);
+        int dot = name.lastIndexOf('.');
+        for (int n = 2; f.exists(); n++) {
+            f = new File(dir, dot > 0 ? name.substring(0, dot) + " (" + n + ")" + name.substring(dot) : name + " (" + n + ")");
+        }
+        try (FileOutputStream o = new FileOutputStream(f)) { o.write(data); }
+        return f;
+    }
+
+    void saved(final String msg) {
+        runOnUiThread(() -> web.evaluateJavascript("window.onSaved&&window.onSaved(" + JSONObject.quote(msg) + ")", null));
     }
 }

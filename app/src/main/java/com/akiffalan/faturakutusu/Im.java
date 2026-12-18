@@ -13,14 +13,12 @@ import javax.mail.FetchProfile;
 import javax.mail.Folder;
 import javax.mail.Message;
 import javax.mail.Multipart;
+import javax.mail.Part;
 import javax.mail.Session;
 import javax.mail.Store;
-import javax.mail.Transport;
 import javax.mail.UIDFolder;
 import javax.mail.internet.InternetAddress;
-import javax.mail.internet.MimeBodyPart;
-import javax.mail.internet.MimeMessage;
-import javax.mail.internet.MimeMultipart;
+import javax.mail.internet.MimeUtility;
 import javax.mail.search.AndTerm;
 import javax.mail.search.ComparisonTerm;
 import javax.mail.search.FromStringTerm;
@@ -28,7 +26,7 @@ import javax.mail.search.OrTerm;
 import javax.mail.search.ReceivedDateTerm;
 import javax.mail.search.SearchTerm;
 
-/** iCloud, Yahoo, Yandex ve diğer sağlayıcılar: IMAP ile okuma, SMTP ile gönderme (uygulama şifresiyle). */
+/** iCloud, Yahoo, Yandex ve diğer sağlayıcılar: IMAP ile okuma (uygulama şifresiyle). */
 final class Im {
     private Im() { }
 
@@ -96,57 +94,53 @@ final class Im {
         return out;
     }
 
-    static Session smtp(JSONObject acc) {
-        Properties p = new Properties();
-        p.put("mail.smtp.host", acc.optString("smtpHost"));
-        p.put("mail.smtp.port", String.valueOf(acc.optInt("smtpPort", 587)));
-        p.put("mail.smtp.auth", "true");
-        if (acc.optBoolean("smtpSsl")) p.put("mail.smtp.ssl.enable", "true");
-        else { p.put("mail.smtp.starttls.enable", "true"); p.put("mail.smtp.starttls.required", "true"); }
-        p.put("mail.smtp.connectiontimeout", "20000");
-        p.put("mail.smtp.timeout", "60000");
-        return Session.getInstance(p);
+    static byte[] read(java.io.InputStream in) throws Exception {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+        in.close();
+        return o.toByteArray();
     }
 
-    static void deliver(JSONObject acc, MimeMessage msg, String to, String subject) throws Exception {
-        msg.setFrom(new InternetAddress(acc.optString("email")));
-        msg.setRecipient(Message.RecipientType.TO, new InternetAddress(to));
-        msg.setSubject(subject, "UTF-8");
-        msg.setSentDate(new Date());
-        msg.saveChanges();
-        Transport.send(msg, acc.optString("email"), Ms.open(acc.optString("secret")));
+    static void walk(Part p, List<Ms.F> out, String[] body) throws Exception {
+        if (p.isMimeType("multipart/*")) {
+            Multipart mp = (Multipart) p.getContent();
+            for (int i = 0; i < mp.getCount(); i++) walk(mp.getBodyPart(i), out, body);
+            return;
+        }
+        String name = p.getFileName();
+        boolean attachment = Part.ATTACHMENT.equalsIgnoreCase(p.getDisposition());
+        if (name != null || attachment) {
+            if (!attachment && p.isMimeType("image/*")) return;
+            out.add(new Ms.F(name == null ? "ek" : MimeUtility.decodeText(name), read(p.getInputStream())));
+        } else if (p.isMimeType("text/html") && body[0] == null) {
+            body[0] = String.valueOf(p.getContent());
+        } else if (p.isMimeType("text/plain") && body[1] == null) {
+            body[1] = String.valueOf(p.getContent());
+        }
     }
 
-    /** Özgün maili ekleriyle birlikte iletir. */
-    static void forward(Context c, JSONObject acc, JSONObject it, String to, String comment) throws Exception {
+    static List<Ms.F> files(Context c, JSONObject acc, JSONObject it) throws Exception {
         String id = it.optString("id");
         long uid = Long.parseLong(id.substring(id.lastIndexOf(':') + 1));
+        List<Ms.F> out = new ArrayList<>();
         Store st = connect(acc);
         try {
             Folder f = st.getFolder("INBOX");
             f.open(Folder.READ_ONLY);
             Message original = ((UIDFolder) f).getMessageByUID(uid);
             if (original == null) throw new Exception("Mail gelen kutusunda bulunamadı.");
-            MimeMessage msg = new MimeMessage(smtp(acc));
-            MimeBodyPart text = new MimeBodyPart();
-            text.setText(comment, "UTF-8");
-            MimeBodyPart att = new MimeBodyPart();
-            att.setContent(new MimeMessage((MimeMessage) original), "message/rfc822");
-            att.setFileName("fatura.eml");
-            Multipart mp = new MimeMultipart();
-            mp.addBodyPart(text);
-            mp.addBodyPart(att);
-            msg.setContent(mp);
-            deliver(acc, msg, to, "İlt: " + it.optString("subject"));
+            String[] body = new String[2];
+            walk(original, out, body);
+            if (out.isEmpty()) {
+                if (body[0] != null) out.add(Ms.bodyFile(body[0], true));
+                else if (body[1] != null) out.add(Ms.bodyFile(body[1], false));
+            }
             f.close(false);
         } finally {
             st.close();
         }
-    }
-
-    static void sendHtml(Context c, JSONObject acc, String to, String subject, String html) throws Exception {
-        MimeMessage msg = new MimeMessage(smtp(acc));
-        msg.setContent(html, "text/html; charset=UTF-8");
-        deliver(acc, msg, to, subject);
+        return out;
     }
 }

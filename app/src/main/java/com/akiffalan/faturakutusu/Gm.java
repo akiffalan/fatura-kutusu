@@ -13,7 +13,6 @@ import com.google.android.gms.tasks.Tasks;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -25,8 +24,7 @@ import java.util.concurrent.TimeUnit;
 final class Gm {
     static final String API = "https://gmail.googleapis.com/gmail/v1/users/me/";
     static final List<Scope> SCOPES = Arrays.asList(
-            new Scope("https://www.googleapis.com/auth/gmail.readonly"),
-            new Scope("https://www.googleapis.com/auth/gmail.send"));
+            new Scope("https://www.googleapis.com/auth/gmail.readonly"));
 
     private Gm() { }
 
@@ -104,40 +102,45 @@ final class Gm {
         return out;
     }
 
-    static String word(String s) {
-        return "=?UTF-8?B?" + Base64.encodeToString(s.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP) + "?=";
+    /** Eki olmayan mailde gövde: [html, düz metin]. */
+    static void walk(String token, String id, JSONObject part, List<Ms.F> out, String[] body) throws Exception {
+        if (part == null) return;
+        JSONArray parts = part.optJSONArray("parts");
+        for (int i = 0; parts != null && i < parts.length(); i++) walk(token, id, parts.getJSONObject(i), out, body);
+        String mime = part.optString("mimeType", ""), name = part.optString("filename", "");
+        JSONObject b = part.optJSONObject("body");
+        if (b == null) return;
+        if (!name.isEmpty()) {
+            boolean inline = false;
+            JSONArray hs = part.optJSONArray("headers");
+            for (int h = 0; hs != null && h < hs.length(); h++) {
+                JSONObject hd = hs.getJSONObject(h);
+                if ("Content-Disposition".equalsIgnoreCase(hd.optString("name")) && hd.optString("value").toLowerCase().startsWith("inline")) inline = true;
+            }
+            if (inline && mime.startsWith("image/")) return;
+            String data = b.optString("data", "");
+            if (data.isEmpty() && b.has("attachmentId")) {
+                data = get(token, "messages/" + id + "/attachments/" + b.getString("attachmentId")).optString("data", "");
+            }
+            if (!data.isEmpty()) out.add(new Ms.F(name, Base64.decode(data, Base64.URL_SAFE)));
+        } else if (b.has("data") && mime.equals("text/html") && body[0] == null) {
+            body[0] = new String(Base64.decode(b.getString("data"), Base64.URL_SAFE), StandardCharsets.UTF_8);
+        } else if (b.has("data") && mime.equals("text/plain") && body[1] == null) {
+            body[1] = new String(Base64.decode(b.getString("data"), Base64.URL_SAFE), StandardCharsets.UTF_8);
+        }
     }
 
-    static void send(String token, byte[] mime) throws Exception {
-        String raw = Base64.encodeToString(mime, Base64.URL_SAFE | Base64.NO_WRAP);
-        String[] r = Ms.http("POST", API + "messages/send", token, "application/json", new JSONObject().put("raw", raw).toString());
-        if ("401".equals(r[0])) throw new Exception("REAUTH");
-        if (!"200".equals(r[0])) throw new Exception(error(r));
-    }
-
-    /** Özgün maili ekleriyle birlikte .eml eki olarak iletir. */
-    static void forward(Context c, JSONObject acc, JSONObject it, String to, String comment) throws Exception {
+    static List<Ms.F> files(Context c, JSONObject acc, JSONObject it) throws Exception {
         String token = token(c, acc);
         String id = it.optString("id");
         id = id.substring(id.lastIndexOf(':') + 1);
-        byte[] original = Base64.decode(get(token, "messages/" + id + "?format=raw").getString("raw"), Base64.URL_SAFE);
-        String b = "fk_" + System.currentTimeMillis();
-        ByteArrayOutputStream o = new ByteArrayOutputStream();
-        String head = "To: " + to + "\r\nSubject: " + word("İlt: " + it.optString("subject")) + "\r\nMIME-Version: 1.0\r\n"
-                + "Content-Type: multipart/mixed; boundary=\"" + b + "\"\r\n\r\n"
-                + "--" + b + "\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
-                + Base64.encodeToString(comment.getBytes(StandardCharsets.UTF_8), Base64.CRLF) + "\r\n"
-                + "--" + b + "\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment; filename=\"fatura.eml\"\r\n\r\n";
-        o.write(head.getBytes(StandardCharsets.UTF_8));
-        o.write(original);
-        o.write(("\r\n--" + b + "--\r\n").getBytes(StandardCharsets.UTF_8));
-        send(token, o.toByteArray());
-    }
-
-    static void sendHtml(Context c, JSONObject acc, String to, String subject, String html) throws Exception {
-        String mime = "To: " + to + "\r\nSubject: " + word(subject) + "\r\nMIME-Version: 1.0\r\n"
-                + "Content-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
-                + Base64.encodeToString(html.getBytes(StandardCharsets.UTF_8), Base64.CRLF);
-        send(token(c, acc), mime.getBytes(StandardCharsets.UTF_8));
+        List<Ms.F> out = new ArrayList<>();
+        String[] body = new String[2];
+        walk(token, id, get(token, "messages/" + id + "?format=full").optJSONObject("payload"), out, body);
+        if (out.isEmpty()) {
+            if (body[0] != null) out.add(Ms.bodyFile(body[0], true));
+            else if (body[1] != null) out.add(Ms.bodyFile(body[1], false));
+        }
+        return out;
     }
 }

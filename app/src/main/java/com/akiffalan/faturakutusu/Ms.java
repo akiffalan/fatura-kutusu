@@ -27,7 +27,7 @@ final class Ms {
     static final String DEFAULT_CLIENT_ID = "";
     static final String REDIRECT = "faturakutusu://auth";
     static final String AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0/";
-    static final String SCOPE = "offline_access User.Read Mail.Read Mail.Send";
+    static final String SCOPE = "offline_access User.Read Mail.Read";
     static final String GRAPH = "https://graph.microsoft.com/";
     static final String SELECT = "id,subject,from,receivedDateTime,bodyPreview,hasAttachments,webLink";
     static final String[] BASE_QUERIES = {"fatura", "arşiv", "invoice"};
@@ -319,19 +319,27 @@ final class Ms {
         return out;
     }
 
-    static void graphPost(Context c, JSONObject acc, String path, JSONObject body) throws Exception {
-        String[] r = http("POST", GRAPH + "v1.0" + path, token(c, acc.optString("id")), "application/json", body.toString());
-        int code = Integer.parseInt(r[0]);
-        if (code == 401) throw new Exception("REAUTH");
-        if (code < 200 || code >= 300) {
-            String msg = "";
-            try { msg = new JSONObject(r[1]).getJSONObject("error").optString("message"); } catch (Exception ignored) { }
-            throw new Exception(msg.isEmpty() ? "Outlook yanıtı: " + code : msg);
-        }
+    static JSONObject graphGet(Context c, JSONObject acc, String path) throws Exception {
+        String[] r = http("GET", GRAPH + "v1.0" + path, token(c, acc.optString("id")), null, null);
+        if ("401".equals(r[0])) throw new Exception("REAUTH");
+        if (!"200".equals(r[0])) throw new Exception("Outlook yanıtı: " + r[0]);
+        return new JSONObject(r[1]);
     }
 
-    static JSONArray rcpt(String to) throws Exception {
-        return new JSONArray().put(new JSONObject().put("emailAddress", new JSONObject().put("address", to)));
+    static List<F> filesMs(Context c, JSONObject acc, JSONObject it) throws Exception {
+        String id = enc(it.optString("id")).replace("+", "%20");
+        List<F> out = new ArrayList<>();
+        JSONArray v = graphGet(c, acc, "/me/messages/" + id + "/attachments").optJSONArray("value");
+        for (int i = 0; v != null && i < v.length(); i++) {
+            JSONObject a = v.getJSONObject(i);
+            if (a.optBoolean("isInline") || !a.has("contentBytes")) continue;
+            out.add(new F(a.optString("name", "ek"), android.util.Base64.decode(a.getString("contentBytes"), android.util.Base64.DEFAULT)));
+        }
+        if (out.isEmpty()) {
+            JSONObject body = graphGet(c, acc, "/me/messages/" + id + "?$select=body").optJSONObject("body");
+            if (body != null) out.add(bodyFile(body.optString("content"), "html".equalsIgnoreCase(body.optString("contentType"))));
+        }
+        return out;
     }
 
     /* ---------- bütün sağlayıcılar ---------- */
@@ -343,22 +351,35 @@ final class Ms {
         return searchMs(c, acc, cfg, y, m);
     }
 
-    /** Bir faturayı ekleriyle birlikte iletir. */
-    static void forward(Context c, JSONObject acc, JSONObject it, String to, String comment) throws Exception {
-        String p = acc.optString("provider", "ms");
-        if ("google".equals(p)) Gm.forward(c, acc, it, to, comment);
-        else if ("imap".equals(p)) Im.forward(c, acc, it, to, comment);
-        else graphPost(c, acc, "/me/messages/" + enc(it.optString("id")).replace("+", "%20") + "/forward",
-                    new JSONObject().put("comment", comment).put("toRecipients", rcpt(to)));
+    /** Bir dosya: ad ve içerik. */
+    static final class F {
+        final String name;
+        final byte[] data;
+
+        F(String name, byte[] data) {
+            this.name = name == null || name.trim().isEmpty() ? "ek" : name.trim();
+            this.data = data;
+        }
     }
 
-    static void sendHtml(Context c, JSONObject acc, String to, String subject, String html) throws Exception {
+    /** Eki olmayan faturalarda mailin kendisi dosya olarak kaydedilir. */
+    static F bodyFile(String content, boolean html) {
+        String text = html ? "<meta charset=\"utf-8\">" + content : content;
+        return new F(html ? "fatura.html" : "fatura.txt", text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Bir fatura mailinin eklerini (yoksa gövdesini) indirir. */
+    static List<F> files(Context c, JSONObject acc, JSONObject it) throws Exception {
         String p = acc.optString("provider", "ms");
-        if ("google".equals(p)) Gm.sendHtml(c, acc, to, subject, html);
-        else if ("imap".equals(p)) Im.sendHtml(c, acc, to, subject, html);
-        else graphPost(c, acc, "/me/sendMail", new JSONObject().put("saveToSentItems", true).put("message",
-                    new JSONObject().put("subject", subject).put("toRecipients", rcpt(to))
-                            .put("body", new JSONObject().put("contentType", "HTML").put("content", html))));
+        if ("google".equals(p)) return Gm.files(c, acc, it);
+        if ("imap".equals(p)) return Im.files(c, acc, it);
+        return filesMs(c, acc, it);
+    }
+
+    /** Dosya adında sorun çıkaran karakterleri temizler. */
+    static String safe(String s) {
+        String t = (s == null ? "" : s).replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ").replaceAll("\\s+", " ").trim();
+        return t.length() > 80 ? t.substring(0, 80).trim() : t;
     }
 
     /** Verilen ay için bütün hesapları tarar: {items, errors, any}. */

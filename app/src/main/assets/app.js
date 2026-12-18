@@ -17,7 +17,7 @@ function uid(){return "t"+Math.random().toString(36).slice(2,9)}
 function lsGet(k){try{var v=localStorage.getItem(k);return v?JSON.parse(v):null}catch(e){return null}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 
-var cfg={onboarded:false,types:[],accountant:"",onlySenders:[],rules:{},hidden:[],fwd:{},sent:{}};
+var cfg={onboarded:false,types:[],onlySenders:[],rules:{},hidden:[],sent:{}};
 var now=new Date();
 var ym={y:now.getFullYear(),m:now.getMonth()};
 var items=[], accounts=[];
@@ -71,14 +71,13 @@ function inMonth(it){var d=new Date(it.receivedDateTime);return d.getFullYear()=
 
 /* ---------- çizim ---------- */
 function invHtml(it,other){
-  var done=!!cfg.fwd[it.id];
   var link=(it.webLink&&it.webLink.indexOf("https://")===0)?'<a href="'+esc(it.webLink)+'">Mailde aç</a>':"";
-  var h='<div class="inv'+(done?" done":"")+'" data-id="'+esc(it.id)+'"><div class="top"><span class="who">'+esc(it.senderName||it.sender||"Bilinmeyen gönderen")+'</span><span class="amt">'+esc(amountOf(it))+'</span></div>'
+  var h='<div class="inv" data-id="'+esc(it.id)+'"><div class="top"><span class="who">'+esc(it.senderName||it.sender||"Bilinmeyen gönderen")+'</span><span class="amt">'+esc(amountOf(it))+'</span></div>'
    +'<div class="sub small muted">'+esc(dateOf(it))+(it.hasAttachments?" · ekli dosya var":"")+" · "+esc(it.subject||"")+'</div><div class="acts">'+link;
   if(other){
     h+='<select data-act="assign" aria-label="Türe ata"><option value="">Türe ata…</option>'+cfg.types.map(function(t){return '<option value="'+esc(t.id)+'">'+esc(t.name)+'</option>'}).join("")+'</select><button type="button" data-act="ignore">Bu göndereni yoksay</button>';
   }else{
-    h+='<label><input type="checkbox" data-act="fwd"'+(done?" checked":"")+'> İletildi</label><button type="button" data-act="hide">Kaldır</button>';
+    h+='<button type="button" data-act="hide">Kaldır</button>';
   }
   return h+'</div></div>';
 }
@@ -110,7 +109,7 @@ function render(){
   $("scanInfo").textContent=!accounts.length?"Ayarlar'dan mail hesabını ekle.":scanning?"Mailler taranıyor…":(lastScan?"Son tarama: "+new Date(lastScan).toLocaleString("tr-TR",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"}):"Henüz taranmadı.");
   $("rescan").disabled=scanning||!accounts.length;
   var s=cfg.sent[ymKey()];
-  $("sentInfo").textContent=s?"Bu ay "+new Date(s.at).toLocaleDateString("tr-TR",{day:"numeric",month:"long"})+" tarihinde "+s.to+" adresine gönderildi.":"";
+  $("sentInfo").textContent=s?"Bu ayın faturaları "+new Date(s.at).toLocaleDateString("tr-TR",{day:"numeric",month:"long"})+" tarihinde paylaşıldı.":"";
 }
 function notice(msg){var n=$("notice");n.hidden=!msg;n.textContent=msg||""}
 
@@ -153,7 +152,6 @@ document.addEventListener("click",function(e){
 });
 document.addEventListener("change",function(e){
   var b=e.target.closest("[data-act]");if(!b)return;var it=findItem(b);if(!it)return;
-  if(b.dataset.act==="fwd"){if(b.checked)cfg.fwd[it.id]=1;else delete cfg.fwd[it.id];saveCfg();render()}
   if(b.dataset.act==="assign"&&b.value&&it.sender){cfg.rules[it.sender.toLowerCase()]=b.value;saveCfg();render()}
 });
 $("prevM").onclick=function(){ym.m--;if(ym.m<0){ym.m=11;ym.y--}loadMonth()};
@@ -167,7 +165,7 @@ function drawAccHint(){
   var e=$("accEmail").value.trim(),pr=provOf(e),ok=/.+@.+\..+/.test(e);
   $("accPwBox").hidden=!(ok&&pr.p==="imap");
   $("accSrvBox").style.display=(ok&&pr.custom)?"flex":"none";
-  $("accHint").textContent=!ok?"Adresi yazınca nasıl bağlanacağını söylerim.":pr.p==="google"?"Gmail: Google'ın izin ekranı açılır.":pr.p==="ms"?"Outlook: Microsoft'un izin ekranı açılır.":pr.custom?"Bu sağlayıcıyı tanımıyorum; uygulama şifresi ve sunucu adresleri gerekir.":pr.name+": hesabının güvenlik ayarlarından bir uygulama şifresi üretip gir.";
+  $("accHint").textContent=!ok?"Adresi yazınca nasıl bağlanacağını söylerim.":pr.p==="google"?"Gmail: Google'ın izin ekranı açılır.":pr.p==="ms"?"Outlook: Microsoft'un izin ekranı açılır.":pr.custom?"Bu sağlayıcıyı tanımıyorum; uygulama şifresi ve IMAP sunucu adresi gerekir.":pr.name+": hesabının güvenlik ayarlarından bir uygulama şifresi üretip gir.";
 }
 $("accEmail").addEventListener("input",drawAccHint);
 function openAcc(mode){accMode=mode;$("accForm").reset();drawAccHint();$("accDlg").showModal()}
@@ -178,9 +176,7 @@ $("accForm").addEventListener("submit",function(e){
   if(pr.p==="imap"){
     a.password=$("accPw").value;
     a.imapHost=pr.custom?$("accImap").value.trim():pr.ih;
-    a.smtpHost=pr.custom?$("accSmtp").value.trim():pr.sh;
-    a.smtpPort=pr.custom?587:pr.sp;a.smtpSsl=pr.custom?false:pr.ssl;
-    if(!a.password||!a.imapHost||!a.smtpHost){$("accHint").textContent="Uygulama şifresi ve sunucu adresleri boş olamaz.";return}
+    if(!a.password||!a.imapHost){$("accHint").textContent="Uygulama şifresi ve sunucu adresi boş olamaz.";return}
   }
   $("accDlg").close();
   if(accMode==="pending"){pending=pending.filter(function(x){return x.email.toLowerCase()!==email.toLowerCase()});pending.push(a);drawPending()}
@@ -194,7 +190,7 @@ function nextInQueue(){
   else if(a.p==="ms"){
     var r=N.addMs(a.email);
     if(r!=="ok"){queue.shift();notice(r==="noclient"?"Outlook hesapları için uygulamanın Microsoft kaydı henüz yapılmamış ("+a.email+").":"Microsoft giriş sayfası açılamadı.");return nextInQueue()}
-  }else N.addImap(JSON.stringify({email:a.email,password:a.password,imapHost:a.imapHost,imapPort:993,smtpHost:a.smtpHost,smtpPort:a.smtpPort,smtpSsl:a.smtpSsl}));
+  }else N.addImap(JSON.stringify({email:a.email,password:a.password,imapHost:a.imapHost,imapPort:993}));
   notice(a.email+" bağlanıyor…");
   return true;
 }
@@ -231,7 +227,7 @@ $("setupNew").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preve
 $("setupForm").addEventListener("submit",function(e){
   e.preventDefault();
   cfg.types=setupSel.filter(function(t){return t.on}).map(function(t){return {id:uid(),name:t.name,kw:t.kw,custom:!!t.custom}});
-  cfg.accountant=$("setupAcc").value.trim();cfg.onlySenders=splitList($("setupOnly").value);cfg.onboarded=true;saveCfg();
+  cfg.onlySenders=splitList($("setupOnly").value);cfg.onboarded=true;saveCfg();
   $("setupDlg").close();render();
   if(N)N.askNotify();
   queue=pending.slice();pending=[];
@@ -248,7 +244,7 @@ function drawAccounts(){
   $("accList").innerHTML=accounts.map(function(a){return '<div class="row" style="align-items:center;justify-content:space-between"><span style="overflow-wrap:anywhere">'+esc(a.email)+' <span class="muted small">· '+esc(PROV_NAME[a.provider]||"")+'</span></span><button type="button" class="btn" data-rm="'+esc(a.id)+'">Kaldır</button></div>'}).join("")||'<p class="muted small" style="margin:0">Henüz hesap eklenmedi.</p>';
 }
 function openSettings(){
-  draftTypes=JSON.parse(JSON.stringify(cfg.types));$("setAcc").value=cfg.accountant||"";
+  draftTypes=JSON.parse(JSON.stringify(cfg.types));
   $("setOnly").value=(cfg.onlySenders||[]).join(", ");
   $("cidBox").hidden=!N||N.msClientBuiltIn();
   $("setCid").value=N?N.getClientId():"";
@@ -265,50 +261,51 @@ $("setNew").addEventListener("keydown",function(e){if(e.key==="Enter"){e.prevent
 $("setCancel").onclick=function(){$("settingsDlg").close()};
 $("settingsForm").addEventListener("submit",function(e){
   e.preventDefault();addType();readTypeRows();
-  cfg.types=draftTypes;cfg.accountant=$("setAcc").value.trim();cfg.onlySenders=splitList($("setOnly").value);cfg.onboarded=true;saveCfg();
+  cfg.types=draftTypes;cfg.onlySenders=splitList($("setOnly").value);cfg.onboarded=true;saveCfg();
   if(N&&!$("cidBox").hidden)N.setClientId($("setCid").value.trim());
   $("settingsDlg").close();loadMonth();
 });
 
-/* ---------- muhasebeciye gönder ---------- */
-var sendBusy=false,sendDone=false;
+/* ---------- derle, paylaş, indir ---------- */
+var sendBusy=false;
 function sendRows(){var g=monthInvoices(),rows=[];cfg.types.forEach(function(t){(g.by[t.id]||[]).forEach(function(it){rows.push({type:t.name,it:it})})});return rows}
+function csvCell(v){return '"'+String(v==null?"":v).replace(/"/g,'""')+'"'}
 $("openSend").onclick=function(){
-  var rows=sendRows();sendDone=false;
-  $("sendTitle").textContent=monthLabel()+" faturalarını gönder";
-  $("sendTo").value=cfg.accountant||"";
+  var rows=sendRows();
+  $("sendTitle").textContent=monthLabel()+" faturaları";
   $("sendList").innerHTML=rows.map(function(r){return '<li><span>'+esc(r.type)+" · "+esc(r.it.senderName||r.it.sender||"")+'</span><span>'+esc(amountOf(r.it)||dateOf(r.it))+'</span></li>'}).join("")||'<li><span class="muted">Bu ay için listelenen fatura yok.</span></li>';
-  var left=rows.filter(function(r){return !cfg.fwd[r.it.id]}).length;
-  $("sendNote").textContent=rows.length?"Daha önce iletilmemiş "+left+" fatura maili ekleriyle birlikte iletilir, ardından tek bir özet maili gider. Mailler kendi mail hesabından gönderilir.":"";
-  $("sendResult").textContent="";
+  $("sendNote").textContent=rows.length?"Derle'ye basınca fatura dosyaları (PDF, HTML, XML) telefona indirilir. Sonra istediğin kişiyle paylaşabilir ya da ZIP olarak kaydedebilirsin.":"";
+  $("sendResult").textContent="";$("shareRow").hidden=true;
   $("sendGo").disabled=!rows.length||!accounts.length;$("sendGo").hidden=false;
   $("sendDlg").showModal();
 };
 $("sendCancel").onclick=function(){if(!sendBusy)$("sendDlg").close()};
 $("sendForm").addEventListener("submit",async function(e){
-  e.preventDefault();if(sendBusy||sendDone||!accounts.length)return;
-  var to=$("sendTo").value.trim(),rows=sendRows();if(!to||!rows.length)return;
-  sendBusy=true;$("sendGo").disabled=true;$("sendCancel").disabled=true;
+  e.preventDefault();if(sendBusy||!accounts.length)return;
+  var rows=sendRows();if(!rows.length)return;
+  sendBusy=true;$("sendGo").disabled=true;$("sendCancel").disabled=true;$("shareRow").hidden=true;
   var res=$("sendResult"),label=monthLabel();
-  cfg.accountant=to;saveCfg();
-  res.textContent="Faturalar iletiliyor, bu bir dakika sürebilir…";
-  var html="<p>Merhaba,</p><p>"+esc(label)+" dönemine ait faturaların listesi aşağıda. Fatura mailleri ayrıca iletildi.</p><table border=\"1\" cellpadding=\"6\" style=\"border-collapse:collapse\"><tr><th>Tür</th><th>Gönderen</th><th>Tarih</th><th>Tutar</th><th>Konu</th></tr>"
-    +rows.map(function(r){return "<tr><td>"+esc(r.type)+"</td><td>"+esc(r.it.senderName||r.it.sender||"")+"</td><td>"+esc(dateOf(r.it))+"</td><td>"+esc(amountOf(r.it))+"</td><td>"+esc(r.it.subject||"")+"</td></tr>"}).join("")+"</table>";
-  var todo=rows.filter(function(r){return !cfg.fwd[r.it.id]}).map(function(r){return {id:r.it.id,acc:r.it.acc,subject:r.it.subject||"",comment:label+" "+r.type+" faturası"}});
+  res.textContent="Fatura dosyaları indiriliyor, bu bir dakika sürebilir…";
+  var csv=["Tür;Gönderen;Tarih;Tutar;Konu"].concat(rows.map(function(r){return [r.type,r.it.senderName||r.it.sender||"",dateOf(r.it)+" "+ym.y,amountOf(r.it),r.it.subject||""].map(csvCell).join(";")})).join("\r\n");
+  var list=rows.map(function(r){return {id:r.it.id,acc:r.it.acc,prefix:r.type+" - "+(r.it.senderName||r.it.sender||"")}});
   var out=null,err=null;
-  try{out=await call("send",JSON.stringify({to:to,subject:label+" faturaları",html:html,items:todo}))}catch(x){err=x}
-  sendBusy=false;$("sendCancel").disabled=false;
-  if(err){$("sendGo").disabled=false;res.textContent=errText(err);return}
-  (out.forwarded||[]).forEach(function(id){cfg.fwd[id]=1});
-  var fail=out.failed||[];
-  if(out.summary&&!fail.length){sendDone=true;cfg.sent[ymKey()]={at:Date.now(),to:to};$("sendGo").hidden=true}
-  else{$("sendGo").disabled=false}
-  saveCfg();
-  var h=out.summary?"<p><strong>Özet maili gönderildi.</strong></p>":"<p><strong>Özet maili gönderilemedi.</strong> "+esc(out.summaryError||"")+"</p>";
-  if(fail.length){h+="<p>Şu faturalar iletilemedi. Gönder'e tekrar basarsan yalnızca bunlar yeniden denenir, özet maili ise bir kez daha gider:</p><ul>"+fail.map(function(f){var r=rows.filter(function(x){return x.it.id===f.id})[0];return "<li>"+esc(r?r.type+" · "+(r.it.senderName||r.it.sender||""):"")+" ("+esc(f.message)+")</li>"}).join("")+"</ul>"}
-  else if(out.summary){h+="<p>Tüm fatura mailleri iletildi.</p>"}
-  res.innerHTML=h;render();
+  try{out=await call("bundle",JSON.stringify({zipName:"Faturalar "+label,summaryCsv:csv,items:list}))}catch(x){err=x}
+  sendBusy=false;$("sendCancel").disabled=false;$("sendGo").disabled=false;
+  if(err){res.textContent=errText(err);return}
+  var files=out.files||[],fail=out.failed||[];
+  var h=files.length?"<p><strong>"+files.length+" dosya hazır.</strong></p><ul>"+files.map(function(f){return "<li>"+esc(f)+"</li>"}).join("")+"</ul>":"<p><strong>Hiç dosya indirilemedi.</strong></p>";
+  if(fail.length){h+="<p>Şu faturaların dosyası alınamadı:</p><ul>"+fail.map(function(f){var r=rows.filter(function(x){return x.it.id===f.id})[0];return "<li>"+esc(r?r.type+" · "+(r.it.senderName||r.it.sender||""):"")+" ("+esc(f.message)+")</li>"}).join("")+"</ul>"}
+  res.innerHTML=h;
+  $("shareRow").hidden=!files.length;$("sendGo").hidden=!!files.length&&!fail.length;
 });
+function markShared(){cfg.sent[ymKey()]={at:Date.now()};saveCfg();render()}
+$("shareFiles").onclick=function(){if(N){N.share(false);markShared()}};
+$("shareZip").onclick=function(){if(N){N.share(true);markShared()}};
+$("saveZip").onclick=function(){if(N)N.saveZip()};
+window.onSaved=function(msg){
+  if($("sendDlg").open){var p=document.createElement("p");p.textContent=msg;$("sendResult").appendChild(p)}else notice(msg);
+  if(/kaydedildi/.test(msg))markShared();
+};
 
 /* ---------- açılış ---------- */
 var saved=lsGet("fk_cfg");
@@ -316,5 +313,6 @@ if(saved){for(var k in cfg){if(saved[k]!==undefined)cfg[k]=saved[k]}}
 loadAccounts();
 if(!N)notice("Bu sayfa Android uygulamasının içinde çalışır.");
 if(N)saveCfg();
+try{var cr=N?N.lastCrash():"";if(cr){$("crashBox").hidden=false;$("crashText").textContent=cr}}catch(e){}
 if(!cfg.onboarded){render();openSetup()}else{loadMonth()}
 })();

@@ -63,6 +63,7 @@ header h1{font-size:26px;letter-spacing:-.01em}
   <button class="btn" id="rescan" type="button">Yenile</button>
 </div>
 <div id="notice" role="status" hidden></div>
+<details class="type" id="crashBox" hidden><summary>Uygulama son açılışta hata verdi</summary><pre id="crashText" style="margin:0;padding:12px 14px;font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text"></pre></details>
 
 <style>
 #types{display:flex;flex-direction:column;gap:12px}
@@ -91,7 +92,7 @@ details.type>summary{padding:12px 14px;font-family:var(--display);font-weight:60
   <div id="otherList"></div>
 </details>
 <div id="sendBar">
-  <button class="btn primary" id="openSend" type="button">Bu ayı muhasebeciye gönder</button>
+  <button class="btn primary" id="openSend" type="button">Bu ayın faturalarını derle</button>
   <div class="muted small" id="sentInfo"></div>
 </div>
 
@@ -147,10 +148,6 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
           <input id="setupOnly" type="text" placeholder="örn. baskentdogalgaz, enerjisa" autocomplete="off">
           <span class="muted small">Boş bırakırsan fatura içeren bütün mailler aranır. Virgülle ayır.</span>
         </div>
-        <div class="field">
-          <label for="setupAcc">Muhasebecinin mail adresi (isteğe bağlı)</label>
-          <input id="setupAcc" type="email" placeholder="ornek@muhasebe.com" autocomplete="off">
-        </div>
         <div class="end"><button class="btn" type="button" id="backStep2">Geri</button><button class="btn primary" type="submit">İzin ver ve tara</button></div>
       </div>
     </div>
@@ -172,7 +169,6 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
     </div>
     <div id="accSrvBox" hidden style="display:none;flex-direction:column;gap:10px">
       <div class="field"><label for="accImap">Gelen sunucu (IMAP)</label><input id="accImap" type="text" placeholder="imap.ornek.com" autocomplete="off"></div>
-      <div class="field"><label for="accSmtp">Giden sunucu (SMTP)</label><input id="accSmtp" type="text" placeholder="smtp.ornek.com" autocomplete="off"></div>
     </div>
     <div class="end"><button class="btn" type="button" id="accCancel">Vazgeç</button><button class="btn primary" type="submit">Ekle</button></div>
   </form>
@@ -181,10 +177,6 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 <dialog id="settingsDlg">
   <form class="dlg" id="settingsForm">
     <h2>Ayarlar</h2>
-    <div class="field">
-      <label for="setAcc">Muhasebecinin mail adresi</label>
-      <input id="setAcc" type="email" placeholder="ornek@muhasebe.com" autocomplete="off">
-    </div>
     <div>
       <h3 style="font-size:16px;margin-bottom:6px">Fatura türleri</h3>
       <p class="muted small" style="margin:0 0 8px">Anahtar kelimeler mailin göndereninde veya konusunda aranır. Virgülle ayır.</p>
@@ -218,17 +210,18 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 
 <dialog id="sendDlg">
   <form class="dlg" id="sendForm">
-    <h2 id="sendTitle">Muhasebeciye gönder</h2>
-    <div class="field">
-      <label for="sendTo">Alıcı</label>
-      <input id="sendTo" type="email" required placeholder="ornek@muhasebe.com" autocomplete="off">
-    </div>
+    <h2 id="sendTitle">Faturaları derle</h2>
     <ul class="sendlist" id="sendList"></ul>
     <p class="muted small" style="margin:0" id="sendNote"></p>
     <div id="sendResult" class="small" role="status"></div>
+    <div class="end" id="shareRow" hidden>
+      <button class="btn primary" type="button" id="shareFiles">Paylaş</button>
+      <button class="btn" type="button" id="shareZip">ZIP olarak paylaş</button>
+      <button class="btn" type="button" id="saveZip">İndir (ZIP)</button>
+    </div>
     <div class="end">
       <button class="btn" type="button" id="sendCancel">Kapat</button>
-      <button class="btn primary" type="submit" id="sendGo">Gönder</button>
+      <button class="btn primary" type="submit" id="sendGo">Derle</button>
     </div>
   </form>
 </dialog>
