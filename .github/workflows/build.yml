@@ -1,0 +1,31 @@
+name: APK derle
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Derle
+        run: gradle --no-daemon assembleDebug
+      - name: APK adını ayarla
+        run: cp app/build/outputs/apk/debug/app-debug.apk fatura-kutusu.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fatura-kutusu-apk
+          path: fatura-kutusu.apk
+      - name: Sürüm olarak yayımla
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "build-${{ github.run_number }}" fatura-kutusu.apk --title "Derleme ${{ github.run_number }}" --notes "Otomatik derleme" --latest

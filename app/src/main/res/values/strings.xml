@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Fatura kutusu</string>
+    <color name="ic_bg">#0F6E5C</color>
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#0F6E5C</item>
+        <item name="android:colorAccent">#0F6E5C</item>
+    </style>
+</resources>
